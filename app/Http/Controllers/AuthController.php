@@ -900,6 +900,32 @@ class AuthController extends BaseController
 
                     Log::info('[googleAuth] Existing user logged in', ['user_id' => $user->id]);
 
+                    // Only new accounts used to get a location, so an account
+                    // that already existed never had one and its profile map
+                    // said "No location set yet" forever. Save the one the app
+                    // sent — but only when the account has none, so a location
+                    // the traveller set themselves is never overwritten by
+                    // wherever they happened to sign in. Geocoding is a network
+                    // call to Google; nothing about it may stop the sign-in.
+                    if ($request->filled(['latitude', 'longitude']) && ! $user->addresses()->exists()) {
+                        try {
+                            $locationDetails = getLocationDetails($request->latitude, $request->longitude);
+
+                            if (is_array($locationDetails)) {
+                                $user->address()->create($locationDetails);
+                            } else {
+                                Log::info('[googleAuth] Location not saved for existing user', [
+                                    'user_id' => $user->id,
+                                    'result'  => $locationDetails,
+                                ]);
+                            }
+                        } catch (\Throwable $th) {
+                            Log::warning('[googleAuth] Saving location failed: ' . $th->getMessage(), [
+                                'user_id' => $user->id,
+                            ]);
+                        }
+                    }
+
                     $token = JWTAuth::fromUser($user);
                     return $this->createNewToken($token, 'Logged In Successfully!');
                 } else {

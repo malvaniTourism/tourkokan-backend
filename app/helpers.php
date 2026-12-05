@@ -172,9 +172,29 @@ function callExternalAPI($method, $url, $payload)
     return null;
 }
 
+/**
+ * The fixed point the app's onboarding stored instead of reading the phone's
+ * GPS, from April 2026 until it was fixed: 17.985222, 48.6658998, on the
+ * Yemen–Saudi border. Every install that onboarded in that window still holds
+ * it and sends it at sign-in. It is never a real traveller's location, so it
+ * is never geocoded or saved.
+ */
+function isPlaceholderLocation($latitude, $longitude): bool
+{
+    return is_numeric($latitude) && is_numeric($longitude)
+        && abs((float) $latitude - 17.985222) < 0.001
+        && abs((float) $longitude - 48.6658998) < 0.001;
+}
+
 function getLocationDetails($latitude, $longitude)
 {
     if (empty($latitude) || empty($longitude)) {
+        return null;
+    }
+
+    // Checked here, the one place every save goes through — sign-up, Google
+    // sign-in and the profile update all geocode before they store anything.
+    if (isPlaceholderLocation($latitude, $longitude)) {
         return null;
     }
 
