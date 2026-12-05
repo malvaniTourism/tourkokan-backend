@@ -40,7 +40,9 @@ class ItineraryCache
         string $stay = 'suggest',
         ?array $arrival = null,
         ?array $group = null,
-        ?string $travellerNote = null
+        ?string $travellerNote = null,
+        /** @var array<int,int> every chosen town, the first included */
+        array $townIds = []
     ): string {
         $codes = array_values(array_unique($categoryCodes));
         sort($codes);
@@ -82,6 +84,17 @@ class ItineraryCache
         // before the field existed.
         if (($note = ItineraryPrompt::note($travellerNote)) !== null) {
             $parts['note'] = $note;
+        }
+
+        // The other towns. The coordinates above are the FIRST town only, so
+        // "Malvan" and "Malvan and Devgad" shared a key, and the second was
+        // served a plan with no Devgad in it. Added only for a trip with more
+        // than one, for the reason the note is: a one-town trip keeps the key
+        // it always had, and its stored answers stay reachable.
+        $towns = array_values(array_unique(array_map('intval', $townIds)));
+        if (count($towns) > 1) {
+            sort($towns);
+            $parts['towns'] = $towns;
         }
 
         return hash('sha256', json_encode($parts));

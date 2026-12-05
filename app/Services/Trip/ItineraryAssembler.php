@@ -45,6 +45,20 @@ class ItineraryAssembler
         $extraSites = null,
         /** The range this group can manage. Must be the one the prompt stated. */
         ?Pacing $pacing = null,
+        /**
+         * The places the traveller may sleep, when they asked for a stay:
+         * null when they did not, [] when they did and none is near enough.
+         *
+         * @var array<int,int>|null
+         */
+        ?array $stayIds = null,
+        /**
+         * The towns the traveller chose, each needing a stop. Empty when the
+         * trip has no chosen towns, such as a cart planned from its first pick.
+         *
+         * @var Collection<int,Site>|null
+         */
+        ?Collection $towns = null,
     ): array {
         // Handed in by the planner, which gave the prompt the same object.
         // Reading the config here instead is how the enforcer and the
@@ -54,12 +68,16 @@ class ItineraryAssembler
         $maxPerDay = $pacing->maxPerDay;
 
         $allowed = array_flip($allowedSiteIds);
+        $stays   = array_flip($stayIds ?? []);
         $dropped = [];
         $usedIds = [];
         $clean   = [];
+        // Where the model put each night, keyed by the index in $clean.
+        $nights  = [];
 
         foreach ($raw['days'] ?? [] as $day) {
             $stops = [];
+            $stay  = null;
 
             foreach ($day['stops'] ?? [] as $stop) {
                 $id = (int) ($stop['site_id'] ?? 0);
@@ -67,6 +85,25 @@ class ItineraryAssembler
                 // Rule 2: a stranger is dropped and counted, never shown.
                 if ($id === 0 || !isset($allowed[$id])) {
                     $dropped[] = $id;
+                    continue;
+                }
+
+                // A place to sleep closes the day rather than filling it: it
+                // is held aside, outside the day's stop count and the
+                // one-visit rule — two nights in one homestay is one place
+                // used twice, and that is the point of it.
+                if (isset($stays[$id])) {
+                    $stay = [
+                        'site_id' => $id,
+                        'arrive'  => $this->time($stop['arrive'] ?? null),
+                        'note'    => (string) ($stop['note'] ?? ''),
+                    ];
+                    continue;
+                }
+
+                // Past the day's limit the rest is ignored, as before — but
+                // read on, because the stay is usually the last thing listed.
+                if (count($stops) >= $maxPerDay) {
                     continue;
                 }
 
@@ -83,14 +120,14 @@ class ItineraryAssembler
                     'depart'  => $this->time($stop['depart'] ?? null),
                     'note'    => (string) ($stop['note'] ?? ''),
                 ];
-
-                if (count($stops) >= $maxPerDay) {
-                    break;
-                }
             }
 
             if ($stops === []) {
                 continue;
+            }
+
+            if ($stay !== null) {
+                $nights[count($clean)] = $stay;
             }
 
             $clean[] = [
@@ -99,6 +136,11 @@ class ItineraryAssembler
                 'stops' => $stops,
             ];
         }
+
+        // Somewhere to visit, as opposed to somewhere to sleep. The top-ups
+        // below draw only from these, or a booked homestay — which is also a
+        // required pick — would be dropped into the middle of an afternoon.
+        $sightIds = array_values(array_diff(array_keys($allowed), $stayIds ?? []));
 
         // Rule 5: a thin day is a failure, not something to paper over. The
         // caller returns the credit rather than showing a two-stop "3-day trip".
@@ -143,9 +185,18 @@ class ItineraryAssembler
         // allowed, is nearest to what that day already holds, and is rebuilt
         // from its live row like every other stop.
         $clean = $this->fillThinDays(
-            $clean, array_keys($allowed), $usedIds, $requiredSiteIds, $minPerDay, $arrivalStart,
+            $clean, $sightIds, $usedIds, $requiredSiteIds, $minPerDay, $arrivalStart,
             $extraSites
         );
+
+        // Every town they chose gets at least one stop. The model is told so,
+        // but a plan that left Devgad out entirely was sold as "Malvan and
+        // Devgad" — so it is enforced here, from the same vetted list.
+        if ($towns !== null && $towns->count() > 1) {
+            $clean = $this->coverTowns(
+                $clean, $sightIds, $usedIds, $requiredSiteIds, $towns, $maxPerDay, $extraSites
+            );
+        }
 
         foreach ($clean as $index => $day) {
             $exempt = $arrivalStart !== null && $index === 0;
@@ -161,6 +212,11 @@ class ItineraryAssembler
             return $this->fail($dropped, 'fewer_days_than_requested');
         }
 
+        // Last, so nothing above can push a stop in after the night's stay.
+        if (!empty($stayIds)) {
+            $clean = $this->attachStays($clean, $nights, $stayIds, $days, $extraSites);
+        }
+
         // Read out of the plan rather than off the running tally: whatever an
         // earlier stage dropped, added or shifted, this is the set the
         // traveller will actually be given — so the guarantee and the logged
@@ -173,12 +229,21 @@ class ItineraryAssembler
             return $this->fail($dropped, 'picked_place_missing');
         }
 
+        $itinerary = $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds);
+
+        // They asked where to sleep and there is nowhere near their towns. A
+        // code, not a sentence, so the app says it in the reader's language.
+        if ($stayIds === []) {
+            $itinerary['notices'] = ['no_stay_nearby'];
+        }
+
         return [
             'ok'         => true,
-            'itinerary'  => $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds),
+            'itinerary'  => $itinerary,
             'dropped'    => $dropped,
             'reason'     => null,
-            'sites_used' => count($inPlan),
+            // Distinct places: a homestay slept in twice is one place.
+            'sites_used' => count(array_unique($inPlan)),
         ];
     }
 
@@ -232,6 +297,8 @@ class ItineraryAssembler
                     'arrive' => $stop['arrive'],
                     'depart' => $stop['depart'],
                     'note'   => $stop['note'],
+                    // Where they sleep that night, so the app can say so.
+                    'stay'   => (bool) ($stop['stay'] ?? false),
                     'site'   => [
                         'id'         => (int) $site->id,
                         'name'       => $site->name,
@@ -446,6 +513,279 @@ class ItineraryAssembler
                 $usedIds[] = $pick;
                 $spare     = array_values(array_diff($spare, [$pick]));
             }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Give every chosen town at least one stop.
+     *
+     * A place belongs to the chosen town it is nearest — the rule a traveller
+     * would use — so a temple 30 km from Malvan and 40 from Devgad counts for
+     * Malvan. A town with nothing is given the spare place nearest to it, on
+     * the day that already comes closest: added at the end when that day has
+     * room before evening, or else swapped for one of our own suggestions from
+     * a town that keeps another stop. The traveller's own picks are never
+     * swapped out. A town with no spare place of its own is left as it is —
+     * there is nothing there to send them to.
+     *
+     * Towns may share a day. Three towns on a two-day trip is something the
+     * form allows, and one stop each is a promise two days can keep.
+     *
+     * @param  array<int,array<string,mixed>>  $clean
+     * @param  array<int,int>                  $sightIds
+     * @param  array<int,int>                  $usedIds     grows as places are taken
+     * @param  array<int,int>                  $requiredIds the traveller's own picks
+     * @param  Collection<int,Site>            $towns
+     * @return array<int,array<string,mixed>>
+     */
+    private function coverTowns(
+        array $clean,
+        array $sightIds,
+        array &$usedIds,
+        array $requiredIds,
+        Collection $towns,
+        int $maxPerDay,
+        $extraSites = null,
+    ): array {
+        $towns = $towns
+            ->filter(fn ($t) => $t->latitude !== null && $t->longitude !== null)
+            ->values();
+
+        if ($towns->count() < 2) {
+            return $clean;
+        }
+
+        $coords = Site::whereIn('id', array_merge($sightIds, $usedIds))
+            ->get(['id', 'latitude', 'longitude'])
+            ->keyBy('id');
+
+        // The traveller's pins have no row; measured the same way as anywhere.
+        if ($extraSites) {
+            foreach ($extraSites as $extra) {
+                $coords->put((int) $extra->id, $extra);
+            }
+        }
+
+        $townOf = function (int $siteId) use ($coords, $towns): ?int {
+            $site = $coords->get($siteId);
+
+            if (!$site || $site->latitude === null || $site->longitude === null) {
+                return null;
+            }
+
+            $best   = null;
+            $bestKm = INF;
+
+            foreach ($towns as $town) {
+                $km = $this->km(
+                    (float) $site->latitude, (float) $site->longitude,
+                    (float) $town->latitude, (float) $town->longitude,
+                );
+
+                if ($km < $bestKm) {
+                    $bestKm = $km;
+                    $best   = (int) $town->id;
+                }
+            }
+
+            return $best;
+        };
+
+        $dayEndsAt = (int) AiConfig::get('day_ends_at_hour', 21) * 60;
+
+        foreach ($towns as $town) {
+            $townId = (int) $town->id;
+            $counts = $this->stopsPerTown($clean, $townOf);
+
+            if (($counts[$townId] ?? 0) > 0) {
+                continue;
+            }
+
+            $spare = array_values(array_filter(
+                array_diff($sightIds, $usedIds),
+                fn ($id) => $townOf((int) $id) === $townId
+            ));
+
+            if ($spare === []) {
+                continue;
+            }
+
+            $pick = $this->nearestTo($town, $spare, $coords);
+
+            // The days, closest to this town first.
+            $closest = [];
+            foreach ($clean as $i => $day) {
+                $closest[$i] = INF;
+
+                foreach ($day['stops'] as $stop) {
+                    $site = $coords->get($stop['site_id']);
+
+                    if ($site && $site->latitude !== null && $site->longitude !== null) {
+                        $closest[$i] = min($closest[$i], $this->km(
+                            (float) $site->latitude, (float) $site->longitude,
+                            (float) $town->latitude, (float) $town->longitude,
+                        ));
+                    }
+                }
+            }
+            asort($closest);
+            $order = array_keys($closest);
+
+            // Room at the end of a day, before the evening.
+            foreach ($order as $i) {
+                $stops = $clean[$i]['stops'];
+
+                if (count($stops) >= $maxPerDay) {
+                    continue;
+                }
+
+                $end    = $stops[count($stops) - 1];
+                $arrive = $this->shift($end['depart'] ?? $end['arrive'], 45);
+
+                if ($arrive === null || $this->minutes($arrive) > $dayEndsAt) {
+                    continue;
+                }
+
+                $clean[$i]['stops'][] = [
+                    'site_id' => $pick,
+                    'arrive'  => $arrive,
+                    'depart'  => $this->shift($arrive, 90),
+                    'note'    => '',
+                ];
+                $usedIds[] = $pick;
+
+                continue 2;
+            }
+
+            // No room anywhere: take the place of one of our own suggestions
+            // from a town that keeps another stop. Latest in the day first, so
+            // the morning stays as the plan described it.
+            foreach ($order as $i) {
+                for ($n = count($clean[$i]['stops']) - 1; $n >= 0; $n--) {
+                    $stop = $clean[$i]['stops'][$n];
+                    $sid  = (int) $stop['site_id'];
+                    $from = $townOf($sid);
+
+                    if (in_array($sid, $requiredIds, true)
+                        || $from === null
+                        || ($counts[$from] ?? 0) < 2) {
+                        continue;
+                    }
+
+                    $clean[$i]['stops'][$n] = [
+                        'site_id' => $pick,
+                        'arrive'  => $stop['arrive'],
+                        'depart'  => $stop['depart'],
+                        'note'    => '',
+                    ];
+                    $usedIds   = array_values(array_diff($usedIds, [$sid]));
+                    $usedIds[] = $pick;
+
+                    continue 3;
+                }
+            }
+        }
+
+        return $clean;
+    }
+
+    /**
+     * How many stops each chosen town holds.
+     *
+     * @param  array<int,array<string,mixed>>  $clean
+     * @return array<int,int>  town id => stops
+     */
+    private function stopsPerTown(array $clean, callable $townOf): array
+    {
+        $counts = [];
+
+        foreach ($clean as $day) {
+            foreach ($day['stops'] as $stop) {
+                $town = $townOf((int) $stop['site_id']);
+
+                if ($town !== null) {
+                    $counts[$town] = ($counts[$town] ?? 0) + 1;
+                }
+            }
+        }
+
+        return $counts;
+    }
+
+    /**
+     * Close each night at a place to sleep.
+     *
+     * Every day but the last is a night. A one-day trip counts as one too: the
+     * form asks every traveller about a stay, and one who answered "suggest
+     * one" for a single day is staying over. The model's own choice is kept
+     * when it made one; otherwise the stay nearest where the day ends is used,
+     * which is also how the prompt asks the model to choose.
+     *
+     * @param  array<int,array<string,mixed>>  $clean
+     * @param  array<int,array<string,mixed>>  $nights   the model's stays, by day index
+     * @param  array<int,int>                  $stayIds
+     * @return array<int,array<string,mixed>>
+     */
+    private function attachStays(
+        array $clean,
+        array $nights,
+        array $stayIds,
+        int $days,
+        $extraSites = null,
+    ): array {
+        $lastNight = $days > 1 ? $days - 2 : 0;
+        $nightDays = array_slice(array_keys($clean), 0, $lastNight + 1);
+
+        // Only a night the model left open needs measuring.
+        $coords = collect();
+        $open   = array_filter($nightDays, fn ($i) => !isset($nights[$i]));
+
+        if ($open !== []) {
+            $ends = array_map(
+                fn ($i) => $clean[$i]['stops'][count($clean[$i]['stops']) - 1]['site_id'],
+                $open
+            );
+
+            $coords = Site::whereIn('id', array_merge($stayIds, $ends))
+                ->get(['id', 'latitude', 'longitude'])
+                ->keyBy('id');
+
+            if ($extraSites) {
+                foreach ($extraSites as $extra) {
+                    $coords->put((int) $extra->id, $extra);
+                }
+            }
+        }
+
+        foreach ($nightDays as $i) {
+            $stops  = $clean[$i]['stops'];
+            $end    = $stops[count($stops) - 1];
+            $after  = $end['depart'] ?? $end['arrive'];
+            $chosen = $nights[$i] ?? null;
+
+            $id = $chosen !== null
+                ? (int) $chosen['site_id']
+                : $this->nearestTo($coords->get($end['site_id']), $stayIds, $coords);
+
+            // The model's check-in time when it comes after the day's last
+            // stop; otherwise half an hour after leaving it.
+            $arrive = $chosen['arrive'] ?? null;
+
+            if ($arrive === null || ($after !== null && $arrive < $after)) {
+                $arrive = $this->shift($after, 30);
+            }
+
+            $clean[$i]['stops'][] = [
+                'site_id' => $id,
+                'arrive'  => $arrive,
+                // Nobody leaves their bed at a set time; the morning is the
+                // next day's first stop.
+                'depart'  => null,
+                'note'    => (string) ($chosen['note'] ?? ''),
+                'stay'    => true,
+            ];
         }
 
         return $clean;

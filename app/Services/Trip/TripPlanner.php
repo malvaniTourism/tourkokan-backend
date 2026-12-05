@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\Ai\AiClient;
 use App\Services\Trip\Ai\BilledFailure;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -98,6 +99,10 @@ class TripPlanner
             array_map('intval', (array) data_get($filters, 'town_site_ids', []))
         );
 
+        // Only towns the traveller chose are a promise to keep. A fallback
+        // anchor is just where the search starts.
+        $towns = $anchors;
+
         if ($anchors->isEmpty()) {
             $fallback = $trip->baseSite ?: ($picked->first() ?: $custom->first());
             $anchors  = $fallback ? collect([$fallback]) : collect();
@@ -108,6 +113,13 @@ class TripPlanner
             (array) data_get($filters, 'category_codes', []),
             (float) data_get($filters, 'radius_km', 40),
             $picked->pluck('id')->all(),
+        );
+
+        $stays = $this->staysFor(
+            $filters,
+            $anchors,
+            $picked,
+            array_merge($picked->pluck('id')->all(), $suggested->pluck('id')->all()),
         );
 
         // Arrival was being stored and then ignored on this path: it is
@@ -125,6 +137,8 @@ class TripPlanner
             filters: $filters,
             arrival: $arrival,
             extraSites: $custom,
+            stays: $stays,
+            towns: $towns,
         );
 
         if (!$result['ok']) {
@@ -240,6 +254,8 @@ class TripPlanner
             filters: $set['filters'],
             cacheKey: $this->cacheKeyFor($set),
             arrival: $set['arrival'],
+            stays: $set['stays'],
+            towns: $set['anchors'],
         );
 
         if (!$result['ok']) {
@@ -290,6 +306,66 @@ class TripPlanner
             // so a note left out here is a note that changes the plan the
             // first traveller is sold and changes nothing for the second.
             travellerNote: $set['filters']['traveller_note'] ?? null,
+            townIds: $set['filters']['town_site_ids'],
+        );
+    }
+
+    /** Places to sleep offered near each chosen town. */
+    private const STAYS_PER_TOWN = 3;
+
+    /**
+     * Where the traveller may sleep, or null when there is nothing to enforce.
+     *
+     * "Suggest" is its own search near each chosen town, not more codes on
+     * the sightseeing one. Mixed in there, homestays competed with temples
+     * for the same sixty places, counted towards "enough to plan", and were
+     * read by the model as more things to visit — no plan ever slept anywhere.
+     *
+     * A booked stay is the place they named. On the cart path it arrives as an
+     * ordinary pick with no id saying which, so it is the picked place filed
+     * under accommodation; with none, there is nothing to hold the plan to.
+     *
+     * An empty collection means they asked and nowhere is near enough, which
+     * the plan then says rather than leaving the nights blank without a word.
+     *
+     * @param  array<int,int>  $excludeIds
+     */
+    private function staysFor(
+        array $filters,
+        Collection $anchors,
+        Collection $picked,
+        array $excludeIds = [],
+    ): ?Collection {
+        $stay  = $filters['stay'] ?? 'suggest';
+        $codes = $this->candidates->childCodes('accomodation');
+
+        if ($stay === 'booked') {
+            $id = (int) ($filters['stay_site_id'] ?? 0);
+
+            $booked = $picked->filter(fn ($site) => $id > 0
+                ? (int) $site->id === $id
+                : $site->categories->pluck('code')->intersect($codes)->isNotEmpty()
+            )->values();
+
+            return $booked->isEmpty() ? null : $booked;
+        }
+
+        if ($stay !== 'suggest' || $anchors->isEmpty()) {
+            return null;
+        }
+
+        // No accommodation codes at all. Searching with none would mean "any
+        // category", and every temple would be offered as a bed.
+        if ($codes === []) {
+            return collect();
+        }
+
+        return $this->candidates->aroundMany(
+            $anchors,
+            $codes,
+            (float) ($filters['radius_km'] ?? AiConfig::get('default_radius_km', 40)),
+            $excludeIds,
+            self::STAYS_PER_TOWN * $anchors->count(),
         );
     }
 
@@ -322,22 +398,14 @@ class TripPlanner
             return [
                 'ok' => false, 'reason' => 'town_not_found', 'days' => $days,
                 'needed' => $needed, 'total' => 0, 'anchors' => $empty,
-                'picked' => $empty, 'suggested' => $empty, 'filters' => $filters,
+                'picked' => $empty, 'suggested' => $empty, 'stays' => null,
+                'filters' => $filters,
             ];
         }
 
         $codes = array_values(array_unique(array_filter(
             (array) ($filters['category_codes'] ?? [])
         )));
-
-        // "Suggest me somewhere to stay" is a wider candidate set, not a
-        // separate search: the model places a stay from the same list.
-        if (($filters['stay'] ?? 'suggest') === 'suggest' && $codes !== []) {
-            $codes = array_values(array_unique(array_merge(
-                $codes,
-                $this->candidates->childCodes('accomodation')
-            )));
-        }
 
         // A stay they have already booked is treated exactly like a place they
         // ticked: it must survive validation or the plan fails.
@@ -353,6 +421,16 @@ class TripPlanner
             $picked->pluck('id')->all(),
         );
 
+        // Somewhere to sleep is its own search, not more codes on this one —
+        // see staysFor(). So it is also not counted below: a homestay is not
+        // one of the places that make a trip worth planning.
+        $stays = $this->staysFor(
+            $filters + ['radius_km' => $radius],
+            $anchors,
+            $picked,
+            array_merge($picked->pluck('id')->all(), $suggested->pluck('id')->all()),
+        );
+
         $arrival = $this->resolveArrival($filters, $anchors);
 
         $total = $picked->count() + $suggested->count();
@@ -366,6 +444,7 @@ class TripPlanner
             'anchors'   => $anchors,
             'picked'    => $picked,
             'suggested' => $suggested,
+            'stays'     => $stays,
             'arrival'   => $arrival,
             'filters'   => [
                 'town_site_ids'  => $anchors->pluck('id')->map(fn ($v) => (int) $v)->all(),
@@ -553,9 +632,16 @@ class TripPlanner
         ?string $cacheKey = null,
         ?array $arrival = null,
         $extraSites = null,
+        ?Collection $stays = null,
+        ?Collection $towns = null,
     ): array {
         $pickedRows    = $this->candidates->project($picked);
         $suggestedRows = $this->candidates->project($suggested);
+
+        // null: they did not ask where to sleep. []: they asked, and nowhere
+        // is near enough — the assembler says so on the plan.
+        $stayIds = $stays?->pluck('id')->map(fn ($v) => (int) $v)->values()->all();
+        $towns   = $towns ?? collect();
 
         // ONE resolution per generation. Everything below — the prompt that
         // states the range, the assembler that enforces it, the stand-in
@@ -575,6 +661,13 @@ class TripPlanner
             arrival: $arrival,
             pacing: $pacing,
             group: Pacing::groupFor($filters),
+            // Names and a pin, nothing else: enough to group a day around.
+            towns: $towns->map(fn ($town) => [
+                'name' => $town->getRawOriginal('name'),
+                'lat'  => (float) $town->latitude,
+                'lng'  => (float) $town->longitude,
+            ])->values()->all(),
+            stays: $stays === null ? null : $this->candidates->project($stays),
         );
 
         $log = [
@@ -593,7 +686,7 @@ class TripPlanner
         // stopped for the day.
         if ($cacheKey !== null && $entry = $this->cache->get($cacheKey)) {
             $served = $this->serveCached(
-                $entry, $prompt, $days, $requiredIds, $log, $arrival, $pacing
+                $entry, $prompt, $days, $requiredIds, $log, $arrival, $pacing, $stayIds, $towns
             );
 
             if ($served !== null) {
@@ -669,6 +762,8 @@ class TripPlanner
             arrivalStart: $arrival['earliest_start'] ?? null,
             extraSites: $extraSites,
             pacing: $pacing,
+            stayIds: $stayIds,
+            towns: $towns,
         );
 
         $row = $this->write($log + [
@@ -737,10 +832,14 @@ class TripPlanner
         array $requiredIds,
         array $log,
         ?array $arrival = null,
-        ?Pacing $pacing = null
+        ?Pacing $pacing = null,
+        ?array $stayIds = null,
+        ?Collection $towns = null
     ): ?array {
         $started = microtime(true);
 
+        // Held to the same towns and nights as a fresh answer, so an entry
+        // stored before either rule existed is mended on the way out.
         $result = $this->assembler->assemble(
             raw: (array) $entry->response,
             allowedSiteIds: $prompt['allowed_site_ids'],
@@ -748,6 +847,8 @@ class TripPlanner
             requiredSiteIds: $requiredIds,
             arrivalStart: $arrival['earliest_start'] ?? null,
             pacing: $pacing,
+            stayIds: $stayIds,
+            towns: $towns,
         );
 
         if (!$result['ok']) {
