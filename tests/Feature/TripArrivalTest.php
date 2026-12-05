@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AiConfig;
 use App\Models\Category;
 use App\Models\Route;
 use App\Models\RouteStops;
@@ -221,6 +222,35 @@ class TripArrivalTest extends ApiTestCase
         // Landing at 13:40 suggests 14:40, but they are on a platform until
         // 17:24 — promising a 14:40 stop would strand them watching the bus.
         $this->assertSame('17:54', $arrival['earliest_start']);
+    }
+
+    public function test_the_quote_warns_when_they_land_after_the_day_ends(): void
+    {
+        AiConfig::set('day_ends_at_hour', 21);
+
+        $late = ['arrival' => ['mode' => 'own_vehicle', 'at' => '22:30']];
+
+        $arrival = $this->assertApiSuccess($this->quote($this->base($late)))
+            ->json('data.arrival');
+
+        $this->assertSame('21:00', $arrival['day_ends_at']);
+        $this->assertTrue($arrival['after_day_end']);
+
+        // The warning is worth giving only because the plan really does
+        // refuse: the quote and the assembler must agree.
+        $this->assertApiFailure($this->plan($this->base($late)));
+    }
+
+    public function test_an_afternoon_arrival_is_not_flagged_late(): void
+    {
+        AiConfig::set('day_ends_at_hour', 21);
+        $this->bus('17:20', '17:24');
+
+        $arrival = $this->assertApiSuccess($this->quote($this->base([
+            'arrival' => ['mode' => 'train', 'site_id' => $this->station->id, 'at' => '13:40'],
+        ])))->json('data.arrival');
+
+        $this->assertFalse($arrival['after_day_end']);
     }
 
     // ── What it does to the plan ─────────────────────────────────────────────

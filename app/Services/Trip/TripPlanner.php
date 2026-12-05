@@ -163,7 +163,37 @@ class TripPlanner
             'towns'      => $set['anchors']->pluck('name')->all(),
             // Free, and the question a traveller cannot answer themselves:
             // can I actually get from where I land to where I am going?
-            'arrival'    => $set['arrival'],
+            'arrival'    => $this->arrivalForQuote($set['arrival'] ?? null),
+        ];
+    }
+
+    /**
+     * The arrival, plus whether it leaves day one any time at all.
+     *
+     * The assembler drops every day-one stop that would begin after
+     * `day_ends_at_hour`, and refuses the plan when none survive
+     * (`arrival_after_day_end`). Saying so here, where it is free, spares the
+     * traveller a wait that ends in a failure about something else.
+     *
+     * The quote only: the model is never shown these, so the prompt and the
+     * plan cache are exactly as they were.
+     *
+     * @param  array<string,mixed>|null  $arrival
+     * @return array<string,mixed>|null
+     */
+    private function arrivalForQuote(?array $arrival): ?array
+    {
+        if ($arrival === null) {
+            return null;
+        }
+
+        $dayEndsAt = sprintf('%02d:00', (int) AiConfig::get('day_ends_at_hour', 21));
+
+        return $arrival + [
+            'day_ends_at'   => $dayEndsAt,
+            // The assembler's own test: the first stop is moved to
+            // earliest_start and kept only if that is not past the day's end.
+            'after_day_end' => $arrival['earliest_start'] > $dayEndsAt,
         ];
     }
 
