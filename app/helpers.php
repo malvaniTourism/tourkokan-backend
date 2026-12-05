@@ -186,6 +186,57 @@ function isPlaceholderLocation($latitude, $longitude): bool
         && abs((float) $longitude - 48.6658998) < 0.001;
 }
 
+/**
+ * The address to store for a pair of coordinates — or null when there is
+ * nothing worth storing.
+ *
+ * Every place that saves a traveller's location goes through this rather than
+ * getLocationDetails() directly, because reverse geocoding is optional and the
+ * location is not. getLocationDetails() asks Google to turn the point into a
+ * district and a PIN; when that fails — no key configured, a key without the
+ * Geocoding API, Google down — it returns an error code, and every caller used
+ * to drop the location silently. Production ran without a key, so no account
+ * ever got a location and every profile map said "No location set yet". The
+ * map needs only the coordinates, so those are now kept on their own when the
+ * lookup fails, and the descriptive fields can be filled in later.
+ *
+ * Refused outright: anything that is not a real coordinate pair (junk, out of
+ * range, 0,0 — what an unset GPS reading looks like) and the old onboarding
+ * placeholder. With no key configured Google is not called at all: a request
+ * that cannot succeed only makes the sign-in that triggered it slower.
+ */
+function addressFromCoordinates($latitude, $longitude): ?array
+{
+    if (! is_numeric($latitude) || ! is_numeric($longitude)) {
+        return null;
+    }
+
+    $lat = (float) $latitude;
+    $lng = (float) $longitude;
+
+    if ($lat < -90 || $lat > 90 || $lng < -180 || $lng > 180 || ($lat == 0.0 && $lng == 0.0)) {
+        return null;
+    }
+
+    if (isPlaceholderLocation($lat, $lng)) {
+        return null;
+    }
+
+    if (filled(config('geocoder.key'))) {
+        $details = getLocationDetails($latitude, $longitude);
+
+        if (is_array($details)) {
+            return $details;
+        }
+
+        Log::warning('Reverse geocoding failed; saving coordinates only', [
+            'result' => is_scalar($details) ? $details : gettype($details),
+        ]);
+    }
+
+    return ['latitude' => (string) $latitude, 'longitude' => (string) $longitude];
+}
+
 function getLocationDetails($latitude, $longitude)
 {
     if (empty($latitude) || empty($longitude)) {
@@ -208,7 +259,9 @@ function getLocationDetails($latitude, $longitude)
         $place = null;
         $pincode = null;
 
-        $client = new \GuzzleHttp\Client();
+        // Bounded: this runs inside sign-up and sign-in, and an unbounded call
+        // to Google would hold the whole request open for as long as it hangs.
+        $client = new \GuzzleHttp\Client(['timeout' => 5, 'connect_timeout' => 3]);
 
         $geocoder = new Geocoder($client);
 

@@ -81,6 +81,59 @@ class PlaceholderLocationTest extends ApiTestCase
         $this->assertSame('16.06', (string) $addresses->first()->latitude);
     }
 
+    // ── Coordinates are kept when reverse geocoding cannot run ──────────────
+
+    public function test_coordinates_alone_are_stored_when_there_is_no_geocoding_key(): void
+    {
+        config(['geocoder.key' => '']);
+
+        // Production ran without a key: the location must still be kept.
+        $this->assertSame(
+            ['latitude' => '19.22171', 'longitude' => '73.08431'],
+            addressFromCoordinates('19.22171', '73.08431')
+        );
+
+        // And nothing that is not a real coordinate pair is stored at all.
+        $this->assertNull(addressFromCoordinates('17.985222', '48.6658998'));
+        $this->assertNull(addressFromCoordinates('0', '0'));
+        $this->assertNull(addressFromCoordinates('95', '73'));
+        $this->assertNull(addressFromCoordinates('', ''));
+        $this->assertNull(addressFromCoordinates('north', 'west'));
+    }
+
+    public function test_an_existing_account_signing_in_gets_its_coordinates_saved(): void
+    {
+        config(['geocoder.key' => '']);
+        $user = $this->userWithRole('user');
+
+        $this->assertApiSuccess($this->signInWithGoogle($user, ['latitude' => '19.22171', 'longitude' => '73.08431']));
+
+        $address = $user->addresses()->sole();
+        $this->assertSame('19.22171', (string) $address->latitude);
+        $this->assertSame('73.08431', (string) $address->longitude);
+    }
+
+    public function test_setting_a_location_from_the_profile_saves_it_and_moves_it(): void
+    {
+        config(['geocoder.key' => '']);
+        $user = $this->userWithRole('user');
+
+        $save = fn (array $at) => $this->assertApiSuccess(
+            $this->actingAs($user, 'api')->postJson('/api/v2/updateProfile', $at)
+        );
+
+        $save(['latitude' => '19.22171', 'longitude' => '73.08431']);
+        $this->assertSame('19.22171', (string) $user->addresses()->sole()->latitude);
+
+        // Setting it again replaces the one address rather than adding another.
+        $save(['latitude' => '16.06', 'longitude' => '73.47']);
+        $this->assertSame('16.06', (string) $user->addresses()->sole()->latitude);
+
+        // The placeholder never replaces a real location.
+        $save(self::PLACEHOLDER);
+        $this->assertSame('16.06', (string) $user->addresses()->sole()->latitude);
+    }
+
     public function test_the_cleanup_reports_first_and_deletes_only_with_force(): void
     {
         $user = $this->userWithRole('user');

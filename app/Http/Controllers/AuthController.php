@@ -302,9 +302,9 @@ class AuthController extends BaseController
                 ->find($user->id);
 
             if ($request->has(['latitude', 'longitude'])) {
-                $locationDetails = getLocationDetails($request->latitude, $request->longitude);
+                // Coordinates are kept even when reverse geocoding fails.
+                $locationDetails = addressFromCoordinates($request->latitude, $request->longitude);
 
-                // getLocationDetails() may return an int status code or error string on failure
                 if (is_array($locationDetails)) {
                     $user->address()->create($locationDetails);
                 }
@@ -403,9 +403,9 @@ class AuthController extends BaseController
             $user->update($updateData);
 
             if ($request->has('latitude') && $request->has('longitude')) {
-                $locationDetails = getLocationDetails($request->latitude, $request->longitude);
+                // Coordinates are kept even when reverse geocoding fails.
+                $locationDetails = addressFromCoordinates($request->latitude, $request->longitude);
 
-                // getLocationDetails() may return an int status code or error string on failure
                 if (is_array($locationDetails)) {
                     $user->address()->updateOrCreate(
                         ['addressable_id' => $user->id, 'addressable_type' => get_class($user)],
@@ -909,12 +909,12 @@ class AuthController extends BaseController
                     // call to Google; nothing about it may stop the sign-in.
                     if ($request->filled(['latitude', 'longitude']) && ! $user->addresses()->exists()) {
                         try {
-                            $locationDetails = getLocationDetails($request->latitude, $request->longitude);
+                            $locationDetails = addressFromCoordinates($request->latitude, $request->longitude);
 
                             if (is_array($locationDetails)) {
                                 $user->address()->create($locationDetails);
                             } else {
-                                Log::info('[googleAuth] Location not saved for existing user', [
+                                Log::info('[googleAuth] No usable location for existing user', [
                                     'user_id' => $user->id,
                                     'result'  => $locationDetails,
                                 ]);
@@ -1019,13 +1019,13 @@ class AuthController extends BaseController
                         ->find($user->id);
 
                     if ($request->has(['latitude', 'longitude'])) {
-                        $locationDetails = getLocationDetails($request->latitude, $request->longitude);
+                        // Coordinates are kept even when reverse geocoding fails.
+                        $locationDetails = addressFromCoordinates($request->latitude, $request->longitude);
 
-                        // getLocationDetails() may return an int status code or error string on failure
                         if (is_array($locationDetails)) {
                             $user->address()->create($locationDetails);
                         } else {
-                            Log::warning('[googleAuth] Geocoding failed — user created without address', [
+                            Log::info('[googleAuth] No usable location — user created without address', [
                                 'user_id' => $user->id,
                                 'result'  => $locationDetails,
                             ]);
