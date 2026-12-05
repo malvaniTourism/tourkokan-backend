@@ -87,10 +87,15 @@ class PlaceholderLocationTest extends ApiTestCase
     {
         config(['geocoder.key' => '']);
 
-        // Production ran without a key: the location must still be kept.
+        // Production ran without a key: the location must still be kept —
+        // rounded to two places, about a kilometre, not the doorstep.
         $this->assertSame(
-            ['latitude' => '19.22171', 'longitude' => '73.08431'],
+            ['latitude' => '19.22', 'longitude' => '73.08'],
             addressFromCoordinates('19.22171', '73.08431')
+        );
+        $this->assertSame(
+            ['latitude' => '-33.87', 'longitude' => '151.21'],
+            addressFromCoordinates(-33.8688, 151.2093)
         );
 
         // And nothing that is not a real coordinate pair is stored at all.
@@ -109,8 +114,8 @@ class PlaceholderLocationTest extends ApiTestCase
         $this->assertApiSuccess($this->signInWithGoogle($user, ['latitude' => '19.22171', 'longitude' => '73.08431']));
 
         $address = $user->addresses()->sole();
-        $this->assertSame('19.22171', (string) $address->latitude);
-        $this->assertSame('73.08431', (string) $address->longitude);
+        $this->assertSame('19.22', (string) $address->latitude);
+        $this->assertSame('73.08', (string) $address->longitude);
     }
 
     public function test_setting_a_location_from_the_profile_saves_it_and_moves_it(): void
@@ -123,7 +128,7 @@ class PlaceholderLocationTest extends ApiTestCase
         );
 
         $save(['latitude' => '19.22171', 'longitude' => '73.08431']);
-        $this->assertSame('19.22171', (string) $user->addresses()->sole()->latitude);
+        $this->assertSame('19.22', (string) $user->addresses()->sole()->latitude);
 
         // Setting it again replaces the one address rather than adding another.
         $save(['latitude' => '16.06', 'longitude' => '73.47']);

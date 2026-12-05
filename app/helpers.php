@@ -204,6 +204,13 @@ function isPlaceholderLocation($latitude, $longitude): bool
  * range, 0,0 — what an unset GPS reading looks like) and the old onboarding
  * placeholder. With no key configured Google is not called at all: a request
  * that cannot succeed only makes the sign-in that triggered it slower.
+ *
+ * Stored to two decimal places, about a kilometre. A phone's fix is good to a
+ * metre or so, which is a traveller's exact doorstep — personal data the
+ * profile map has no use for. The lookup uses the rounded point too, or
+ * Google's street-level formatted address would be stored beside it and undo
+ * the rounding. The placeholder check runs on the exact values first, since
+ * rounding moves them outside its tolerance.
  */
 function addressFromCoordinates($latitude, $longitude): ?array
 {
@@ -222,11 +229,18 @@ function addressFromCoordinates($latitude, $longitude): ?array
         return null;
     }
 
+    $rounded = [
+        'latitude'  => sprintf('%.2f', round($lat, 2)),
+        'longitude' => sprintf('%.2f', round($lng, 2)),
+    ];
+
     if (filled(config('geocoder.key'))) {
-        $details = getLocationDetails($latitude, $longitude);
+        $details = getLocationDetails($rounded['latitude'], $rounded['longitude']);
 
         if (is_array($details)) {
-            return $details;
+            // getLocationDetails() echoes back what it was given; restate the
+            // rounded pair so no future change there can store more precision.
+            return array_merge($details, $rounded);
         }
 
         Log::warning('Reverse geocoding failed; saving coordinates only', [
@@ -234,7 +248,7 @@ function addressFromCoordinates($latitude, $longitude): ?array
         ]);
     }
 
-    return ['latitude' => (string) $latitude, 'longitude' => (string) $longitude];
+    return $rounded;
 }
 
 function getLocationDetails($latitude, $longitude)
