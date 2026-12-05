@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Trip;
 
-use App\Models\AiConfig;
+use App\Services\Trip\TownLimit;
 
 /**
  * Step 2 of the stepper: the places a traveller may pick from.
@@ -18,7 +18,9 @@ class BrowsePlacesRequest extends CartRequest
     public function rules(): array
     {
         return [
-            'town_site_ids'   => 'required|array|min:1|max:' . (int) AiConfig::get('max_towns', 3),
+            // The app sends the saved filters, which carry `days`; without them
+            // the trip gets the short-trip allowance. See TownLimit.
+            'town_site_ids'   => 'required|array|min:1|max:' . TownLimit::forDays($this->input('days')),
             'town_site_ids.*' => 'integer|exists:sites,id',
 
             // No `exists` on the codes, as in QuoteTripRequest: a stale app
@@ -40,7 +42,7 @@ class BrowsePlacesRequest extends CartRequest
     {
         return [
             'town_site_ids.required' => 'Choose a town first.',
-            'town_site_ids.max'      => 'Pick fewer towns — a trip spread any wider stops being a trip.',
+            'town_site_ids.max'      => 'For a trip this long, pick up to :max towns.',
         ];
     }
 }

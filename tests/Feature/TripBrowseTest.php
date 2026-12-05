@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AiConfig;
 use App\Models\Category;
 use App\Models\Favourite;
 use App\Models\SavedTrip;
@@ -181,6 +182,43 @@ class TripBrowseTest extends ApiTestCase
 
         $this->assertSame($before, app(CreditLedger::class)->balance($this->traveller));
         $this->assertSame(0, \App\Models\AiLog::count());
+    }
+
+    public function test_a_longer_trip_may_browse_around_more_towns(): void
+    {
+        AiConfig::set('max_towns', 1);
+
+        $towns = [$this->malvan->id, $this->devgad->id];
+
+        // One day: one town.
+        $short = $this->browse(['town_site_ids' => $towns, 'days' => 1]);
+        $this->assertNotNull($short->json('message.town_site_ids'));
+
+        // Two days: a town a day, so both are browsed.
+        $this->assertApiSuccess($this->browse(['town_site_ids' => $towns, 'days' => 2]));
+    }
+
+    public function test_saving_towns_is_held_to_the_trips_own_length(): void
+    {
+        AiConfig::set('max_towns', 1);
+
+        $towns = [$this->malvan->id, $this->devgad->id];
+
+        // The trip is two days long; the save does not repeat that, as a later
+        // step re-saving its filters would not. Two towns are still allowed.
+        $trip = $this->cartWith([]);
+        $this->assertSame(2, $trip->days);
+        $this->assertApiSuccess($this->update([
+            'trip_id' => $trip->id,
+            'filters' => ['town_site_ids' => $towns],
+        ]));
+
+        // Shortened to one day in the same save, two towns are too many.
+        $this->assertApiFailure($this->update([
+            'trip_id' => $trip->id,
+            'days'    => 1,
+            'filters' => ['town_site_ids' => $towns, 'days' => 1],
+        ]));
     }
 
     public function test_browsing_needs_authentication(): void

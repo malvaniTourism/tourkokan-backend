@@ -397,9 +397,60 @@ class TripFormPlanTest extends ApiTestCase
 
         $second = $this->site('Vengurla', 'city', 15.86, 73.63);
 
+        // One day, so the limit is the floor of one town. (A two-day trip may
+        // now use two towns — see the tests below.)
         $this->assertApiFailure($this->quote([
             'town_site_ids' => [$this->town->id, $second->id],
-            'days'          => 2,
+            'days'          => 1,
         ]));
+    }
+
+    // ── The town limit grows with the trip ───────────────────────────────────
+
+    public function test_the_form_sends_the_town_limit_for_every_trip_length(): void
+    {
+        AiConfig::set('max_towns', 3);
+        AiConfig::set('max_days', 7);
+
+        $response = $this->assertApiSuccess($this->questionSet());
+
+        // Short trips keep the configured allowance; past it, one town a day.
+        $this->assertSame(
+            ['1' => 3, '2' => 3, '3' => 3, '4' => 4, '5' => 5, '6' => 6, '7' => 7],
+            $response->json('data.towns_by_days')
+        );
+        // Still sent for app builds that only read one number.
+        $this->assertSame(3, $response->json('data.max_towns'));
+    }
+
+    public function test_a_longer_trip_may_be_based_in_more_towns(): void
+    {
+        AiConfig::set('max_towns', 2);
+
+        $towns = [
+            $this->town->id,
+            $this->site('Vengurla', 'city', 15.86, 73.63)->id,
+            $this->site('Sawantwadi', 'city', 15.90, 73.82)->id,
+        ];
+
+        // Two days: the floor of two towns, so three is refused for the towns.
+        $short = $this->quote(['town_site_ids' => $towns, 'days' => 2]);
+        $this->assertNotNull($short->json('message.town_site_ids'));
+
+        // Three days: one town a day, so the same three are accepted.
+        $long = $this->quote(['town_site_ids' => $towns, 'days' => 3]);
+        $this->assertNull($long->json('message.town_site_ids'));
+    }
+
+    public function test_the_town_limit_cannot_be_opened_past_the_longest_trip(): void
+    {
+        AiConfig::set('max_towns', 1);
+        AiConfig::set('max_days', 2);
+
+        $this->assertSame(1, \App\Services\Trip\TownLimit::forDays(null));
+        $this->assertSame(1, \App\Services\Trip\TownLimit::forDays('lots'));
+        $this->assertSame(2, \App\Services\Trip\TownLimit::forDays(2));
+        // Ninety days is clamped to the two the planner will build.
+        $this->assertSame(2, \App\Services\Trip\TownLimit::forDays(90));
     }
 }

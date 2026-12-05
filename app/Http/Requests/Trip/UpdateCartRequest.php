@@ -2,6 +2,9 @@
 
 namespace App\Http\Requests\Trip;
 
+use App\Models\SavedTrip;
+use App\Services\Trip\TownLimit;
+
 class UpdateCartRequest extends CartRequest
 {
     public function rules(): array
@@ -21,7 +24,7 @@ class UpdateCartRequest extends CartRequest
             // code — a looser rule here would let the stepper store something
             // the planner cannot use.
             'filters'                   => 'nullable|array',
-            'filters.town_site_ids'     => 'nullable|array|max:' . (int) \App\Models\AiConfig::get('max_towns', 3),
+            'filters.town_site_ids'     => 'nullable|array|max:' . TownLimit::forDays($this->tripDays()),
             'filters.town_site_ids.*'   => 'integer|exists:sites,id',
             'filters.category_codes'    => 'nullable|array|max:20',
             'filters.category_codes.*'  => 'string|max:64',
@@ -39,7 +42,23 @@ class UpdateCartRequest extends CartRequest
     public function messages(): array
     {
         return [
-            'days.max' => 'We plan trips of up to 14 days.',
+            'days.max'                  => 'We plan trips of up to 14 days.',
+            'filters.town_site_ids.max' => 'For a trip this long, pick up to :max towns.',
         ];
+    }
+
+    /**
+     * How long the trip is, for the town limit: this request's own answer if
+     * it gives one, otherwise what the trip already says. A later step that
+     * re-saves the towns without re-sending the days must not be held to the
+     * short-trip allowance of a trip that is a week long.
+     */
+    private function tripDays(): mixed
+    {
+        return $this->input('days')
+            ?? $this->input('filters.days')
+            ?? (is_numeric($this->input('trip_id'))
+                ? SavedTrip::whereKey((int) $this->input('trip_id'))->value('days')
+                : null);
     }
 }

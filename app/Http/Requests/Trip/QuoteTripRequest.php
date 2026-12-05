@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Trip;
 
 use App\Models\AiConfig;
+use App\Services\Trip\TownLimit;
 
 /**
  * The filter set, as the form submits it.
@@ -16,7 +17,8 @@ class QuoteTripRequest extends CartRequest
     public function rules(): array
     {
         return $this->sharedFilterRules() + [
-            'town_site_ids'   => 'required|array|min:1|max:' . (int) AiConfig::get('max_towns', 3),
+            // Longer trips may use more towns: see TownLimit.
+            'town_site_ids'   => 'required|array|min:1|max:' . TownLimit::forDays($this->input('days')),
             'town_site_ids.*' => 'integer|exists:sites,id',
 
             // No `exists` on the codes: a stale app sending a code that has
@@ -49,7 +51,7 @@ class QuoteTripRequest extends CartRequest
     {
         return [
             'town_site_ids.required'     => 'Choose a town to base your trip in.',
-            'town_site_ids.max'          => 'Pick fewer towns — a trip spread any wider stops being a trip.',
+            'town_site_ids.max'          => 'For a trip this long, pick up to :max towns.',
             'stay_site_id.required_if'   => 'Tell us where you are staying.',
             'arrival.site_id.required_if' => 'Tell us where you are arriving.',
             'arrival.at.date_format'     => 'Give the arrival time as HH:MM.',

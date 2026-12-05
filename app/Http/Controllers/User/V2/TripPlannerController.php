@@ -11,6 +11,7 @@ use App\Models\AiConfig;
 use App\Models\SavedTrip;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
+use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
 use App\Services\Trip\TripPlanner;
 use Illuminate\Http\Request;
@@ -125,7 +126,12 @@ class TripPlannerController extends BaseController
                 'max'     => (int) AiConfig::get('max_days', 7),
                 'default' => 2,
             ],
-            'max_towns' => (int) AiConfig::get('max_towns', 3),
+            // The short-trip allowance, still sent for app builds that read
+            // a single number. Newer builds read the table below instead.
+            'max_towns' => TownLimit::floor(),
+            // Towns allowed for each trip length, so the towns step can grow
+            // its limit as the days change without knowing the rule.
+            'towns_by_days' => TownLimit::table(),
             'radius_km' => (float) AiConfig::get('default_radius_km', 40),
 
             // Who is going. The vocabulary is served, not shipped in the
