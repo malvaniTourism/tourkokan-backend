@@ -17,10 +17,19 @@ use Illuminate\Support\Collection;
 class CandidateFetcher
 {
     /**
+     * Marketplace listings that are a night's stay. They can only be attached
+     * to an accommodation site, so a place carrying one is already in the
+     * stay search — this is what tells the bookable ones apart.
+     */
+    public const STAY_LISTING_CODES = ['room_night', 'stay_package'];
+
+    /**
      * Places near a base point that match the traveller's interests.
      *
      * @param  array<int,string>  $categoryCodes  category codes; empty = any
      * @param  array<int,int>     $excludeIds     ids already in the cart
+     * @param  bool               $listedStaysFirst  rank places with a live
+     *                                              stay listing above the rest
      */
     public function nearby(
         float $lat,
@@ -28,7 +37,8 @@ class CandidateFetcher
         array $categoryCodes = [],
         float $radiusKm = 40,
         array $excludeIds = [],
-        ?int $limit = null
+        ?int $limit = null,
+        bool $listedStaysFirst = false
     ): Collection {
         $limit ??= (int) AiConfig::get('candidate_limit', 60);
 
@@ -45,12 +55,38 @@ class CandidateFetcher
                 [$lat, $lng, $lat]
             )
             ->having('distance_km', '<=', $radiusKm)
+            // A place a traveller can actually book — a live room or stay
+            // package from a vendor answering enquiries — before one that is
+            // only on the map. Only asked for by the stay search.
+            ->when($listedStaysFirst, fn ($q) => $q->orderByRaw(
+                'CASE WHEN ' . $this->hasLiveStayListing() . ' THEN 0 ELSE 1 END',
+                self::STAY_LISTING_CODES
+            ))
             // Verified businesses first — this is also where a paid plan's
             // priority placement will hook in, without re-architecting.
             ->orderByRaw("CASE WHEN verification_status = 'verified' THEN 0 ELSE 1 END")
             ->orderBy('distance_km')
             ->limit($limit)
             ->get();
+    }
+
+    /**
+     * "This site has a live stay listing", as SQL — Product::live() for one
+     * site: approved, not deleted, inside its availability window. The site
+     * itself is already held to approved and on by the destination rule.
+     */
+    private function hasLiveStayListing(): string
+    {
+        $codes = implode(', ', array_fill(0, count(self::STAY_LISTING_CODES), '?'));
+
+        return 'EXISTS (SELECT 1 FROM products p'
+            . ' JOIN product_categories pc ON pc.id = p.product_category_id'
+            . ' WHERE p.site_id = sites.id'
+            . " AND p.status = 'approved'"
+            . ' AND p.deleted_at IS NULL'
+            . " AND pc.code IN ({$codes})"
+            . ' AND (p.available_from IS NULL OR p.available_from <= NOW())'
+            . ' AND (p.available_to IS NULL OR p.available_to >= NOW()))';
     }
 
     /**
@@ -76,7 +112,8 @@ class CandidateFetcher
         array $categoryCodes = [],
         float $radiusKm = 40,
         array $excludeIds = [],
-        ?int $limit = null
+        ?int $limit = null,
+        bool $listedStaysFirst = false
     ): Collection {
         $total = $limit ?? (int) AiConfig::get('candidate_limit', 60);
 
@@ -101,6 +138,7 @@ class CandidateFetcher
                 $radiusKm,
                 array_merge($excludeIds, $found->pluck('id')->all()),
                 $share,
+                $listedStaysFirst,
             ));
         }
 

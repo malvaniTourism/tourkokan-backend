@@ -3,6 +3,7 @@
 namespace App\Services\Trip;
 
 use App\Models\AiConfig;
+use App\Models\Product;
 use App\Models\Site;
 use Illuminate\Support\Collection;
 
@@ -403,6 +404,26 @@ class ItineraryAssembler
             ->get()
             ->keyBy('id');
 
+        // The cheapest live room or stay package at each place, so a night's
+        // stay reads "From ₹2,000 / night" — the marketplace listing behind
+        // it, priced the way the listing itself shows it.
+        $stayFrom = Product::live()
+            ->whereIn('products.site_id', $ids)
+            ->whereHas('productCategory', fn ($q) => $q->whereIn(
+                'code', CandidateFetcher::STAY_LISTING_CODES
+            ))
+            ->with('defaultVariant')
+            ->get()
+            ->map(fn (Product $p) => [
+                'site_id' => (int) $p->site_id,
+                'price'   => $p->price,
+                'unit'    => $p->unit ?: 'per_night',
+            ])
+            ->filter(fn ($l) => $l['price'] !== null && (float) $l['price'] > 0)
+            ->sortBy(fn ($l) => (float) $l['price'])
+            ->groupBy('site_id')
+            ->map(fn ($l) => $l->first());
+
         foreach ($itinerary['days'] as $d => $day) {
             foreach ($day['stops'] ?? [] as $n => $stop) {
                 $site = $sites->get((int) ($stop['site']['id'] ?? 0));
@@ -413,6 +434,7 @@ class ItineraryAssembler
 
                 $photo  = $site->gallery->first();
                 $rating = $site->rating_avg_rate;
+                $from   = $stayFrom->get((int) $site->id);
 
                 $itinerary['days'][$d]['stops'][$n]['site'] = array_merge($stop['site'], [
                     // Both names, raw, as the stop's own name is sent: the
@@ -426,6 +448,12 @@ class ItineraryAssembler
                     // One photo, in the shape the list rows carry, for the
                     // places listed with a gallery and no main image.
                     'gallery'         => $photo ? [['path' => $photo->path]] : [],
+                    // Null where nothing is listed, so the card says nothing
+                    // rather than guess a price.
+                    'stay_from'       => $from === null ? null : [
+                        'price' => round((float) $from['price'], 2),
+                        'unit'  => $from['unit'],
+                    ],
                 ]);
             }
         }

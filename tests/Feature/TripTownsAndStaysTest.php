@@ -3,9 +3,13 @@
 namespace Tests\Feature;
 
 use App\Models\Category;
+use App\Models\Product;
+use App\Models\ProductCategory;
+use App\Models\ProductVariant;
 use App\Models\Site;
 use App\Models\User;
 use App\Services\Credits\CreditLedger;
+use App\Services\Trip\CandidateFetcher;
 use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\ItineraryCache;
 use App\Services\Trip\ItineraryPrompt;
@@ -348,6 +352,76 @@ class TripTownsAndStaysTest extends ApiTestCase
             [$beaches[0], $beaches[1], $stay->id],
             collect($result['itinerary']['days'][0]['stops'])->pluck('site.id')->all()
         );
+    }
+
+    // ── Bookable stays: the marketplace listings behind a night ──────────────
+
+    /** A live (or other-status) room-night listing at a place, at a price. */
+    private function roomListing(Site $site, float $price, string $status = 'approved'): Product
+    {
+        $category = ProductCategory::firstOrCreate(
+            ['code' => 'room_night'],
+            ['name' => 'Room Night', 'slug' => 'room-night']
+        );
+
+        $product = Product::create([
+            'site_id'             => $site->id,
+            'product_category_id' => $category->id,
+            'name'                => 'Room at ' . $site->getRawOriginal('name'),
+            'slug'                => 'room-' . $site->id . '-' . uniqid(),
+            'base_price'          => $price,
+            'unit'                => 'per_night',
+            'status'              => $status,
+        ]);
+
+        ProductVariant::create([
+            'product_id' => $product->id, 'name' => 'Standard',
+            'price' => $price, 'is_default' => true, 'status' => true,
+        ]);
+
+        return $product;
+    }
+
+    public function test_a_bookable_stay_is_offered_before_one_only_on_the_map(): void
+    {
+        $nearer = $this->site('Map-only Homestay', 'homestay', 16.061, 73.47);
+        $listed = $this->site('Bookable Homestay', 'homestay', 16.09, 73.47);
+        $this->roomListing($listed, 2000);
+
+        $fetch = fn (bool $listedFirst) => app(CandidateFetcher::class)->aroundMany(
+            collect([$this->malvan]), ['homestay'], 40, [], 3, $listedFirst
+        )->pluck('id')->all();
+
+        $this->assertSame([$listed->id, $nearer->id], $fetch(true));
+        // Every other search is ordered as it always was.
+        $this->assertSame([$nearer->id, $listed->id], $fetch(false));
+    }
+
+    public function test_a_stay_with_a_listing_shows_what_a_night_costs(): void
+    {
+        $this->beachesNear($this->malvan, 8, 'Malvan');
+        $stay = $this->site('Sagar Homestay', 'homestay', 16.07, 73.47);
+        $this->roomListing($stay, 2400);
+        $this->roomListing($stay, 3200);
+        // Not yet approved: never quoted, however cheap.
+        $this->roomListing($stay, 900, 'pending');
+
+        $response = $this->assertApiSuccess($this->plan([
+            'town_site_ids'  => [$this->malvan->id],
+            'category_codes' => ['beach'],
+            'days'           => 2,
+            'stay'           => 'suggest',
+        ]));
+
+        $days  = $response->json('data.itinerary.days');
+        $night = end($days[0]['stops']);
+
+        $this->assertTrue($night['stay']);
+        $this->assertSame($stay->id, $night['site']['id']);
+        $this->assertEquals(['price' => 2400, 'unit' => 'per_night'], $night['site']['stay_from']);
+
+        // A beach has nothing to book: no price, rather than a guess.
+        $this->assertNull($days[0]['stops'][0]['site']['stay_from']);
     }
 
     // ── What the model is told, and what the cache keys on ───────────────────

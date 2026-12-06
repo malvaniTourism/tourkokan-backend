@@ -360,12 +360,17 @@ class TripPlanner
             return collect();
         }
 
+        // Bookable first: of the few stays offered per town, the ones with a
+        // live room or stay-package listing come before places that are only
+        // on the map — a price to show, a vendor answering enquiries, and the
+        // businesses paying to be listed.
         return $this->candidates->aroundMany(
             $anchors,
             $codes,
             (float) ($filters['radius_km'] ?? AiConfig::get('default_radius_km', 40)),
             $excludeIds,
             self::STAYS_PER_TOWN * $anchors->count(),
+            listedStaysFirst: true,
         );
     }
 
