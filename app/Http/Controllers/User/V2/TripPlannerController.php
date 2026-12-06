@@ -11,6 +11,7 @@ use App\Models\AiConfig;
 use App\Models\SavedTrip;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
+use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
 use App\Services\Trip\TripPlanner;
@@ -45,6 +46,7 @@ class TripPlannerController extends BaseController
         private TripCart $cart,
         private CreditLedger $credits,
         private CandidateFetcher $candidates,
+        private ItineraryAssembler $assembler,
     ) {
     }
 
@@ -448,7 +450,10 @@ class TripPlannerController extends BaseController
 
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
-            'itinerary' => $trip->itinerary,
+            // The stored plan, with each place's town, rating and photo read
+            // fresh: trips saved before the app drew stops as site cards have
+            // none of them, and a stored rating would only go stale.
+            'itinerary' => $this->assembler->withPlaceFacts((array) $trip->itinerary),
             'credits'   => $this->credits->balance(auth()->user()),
         ], 'Saved trip.');
     }

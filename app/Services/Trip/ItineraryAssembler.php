@@ -229,7 +229,9 @@ class ItineraryAssembler
             return $this->fail($dropped, 'picked_place_missing');
         }
 
-        $itinerary = $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds);
+        $itinerary = $this->withPlaceFacts(
+            $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds)
+        );
 
         // They asked where to sleep and there is nowhere near their towns. A
         // code, not a sentence, so the app says it in the reader's language.
@@ -358,6 +360,77 @@ class ItineraryAssembler
                 'is_string'
             )),
         ];
+    }
+
+    /**
+     * What a place card shows that a plan did not carry: the town a place
+     * belongs to, its rating and a photo.
+     *
+     * The app draws each listed stop with the same card its site lists use,
+     * and that card is built around exactly these. Read live, by id, for the
+     * same reason every other fact here is: a rating moves and a photo gets
+     * added after the plan was made. Public because a SAVED plan is stored
+     * without them — `getTrip` runs it on the way out, so trips planned before
+     * this existed show the full card too, and none goes stale.
+     *
+     * The traveller's pasted pins have no row and are left as they are.
+     *
+     * @param  array<string,mixed>  $itinerary
+     * @return array<string,mixed>
+     */
+    public function withPlaceFacts(array $itinerary): array
+    {
+        $ids = collect($itinerary['days'] ?? [])
+            ->flatMap(fn ($day) => collect($day['stops'] ?? [])->pluck('site.id'))
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            return $itinerary;
+        }
+
+        $sites = Site::whereIn('id', $ids)
+            ->with([
+                'site:id,name,mr_name',
+                // Oldest first: the photo a place was listed with, not
+                // whichever upload happens to be newest.
+                'gallery' => fn ($q) => $q->orderBy('id'),
+            ])
+            ->withAvg('rating', 'rate')
+            ->get()
+            ->keyBy('id');
+
+        foreach ($itinerary['days'] as $d => $day) {
+            foreach ($day['stops'] ?? [] as $n => $stop) {
+                $site = $sites->get((int) ($stop['site']['id'] ?? 0));
+
+                if (!$site) {
+                    continue;
+                }
+
+                $photo  = $site->gallery->first();
+                $rating = $site->rating_avg_rate;
+
+                $itinerary['days'][$d]['stops'][$n]['site'] = array_merge($stop['site'], [
+                    // Both names, raw, as the stop's own name is sent: the
+                    // accessor would answer in whichever language asked first.
+                    'town'            => $site->site?->getRawOriginal('name'),
+                    'town_mr'         => $site->site?->mr_name ?: null,
+                    // Null, not 0, when nobody has rated it: the card hides a
+                    // missing rating rather than call the place "★ 0".
+                    'rating_avg_rate' => $rating === null ? null : round((float) $rating, 1),
+                    'image'           => $site->image,
+                    // One photo, in the shape the list rows carry, for the
+                    // places listed with a gallery and no main image.
+                    'gallery'         => $photo ? [['path' => $photo->path]] : [],
+                ]);
+            }
+        }
+
+        return $itinerary;
     }
 
     private function fail(array $dropped, string $reason): array
