@@ -9,6 +9,7 @@ use App\Http\Requests\Trip\PlanTripRequest;
 use App\Http\Requests\Trip\QuoteTripRequest;
 use App\Models\AiConfig;
 use App\Models\SavedTrip;
+use App\Models\Site;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
 use App\Services\Trip\ItineraryAssembler;
@@ -16,6 +17,7 @@ use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
 use App\Services\Trip\TripPlanner;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 /**
  * Trip planner — traveller-facing endpoints.
@@ -427,8 +429,27 @@ class TripPlannerController extends BaseController
             ->limit(50)
             ->get();
 
+        // Every preview photo and town name on the page in one lookup, not
+        // one per row.
+        $ids = $trips
+            ->flatMap(fn (SavedTrip $t) => array_merge(
+                array_map('intval', array_column($this->previewStops($t), 'id')),
+                array_map('intval', (array) data_get($t->filters, 'town_site_ids', [])),
+            ))
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $sites = $ids === []
+            ? collect()
+            : Site::whereIn('id', $ids)
+                ->with(['gallery' => fn ($q) => $q->orderBy('id')])
+                ->get()
+                ->keyBy('id');
+
         return $this->sendResponse([
-            'trips'   => $trips->map(fn (SavedTrip $t) => $this->tripRow($t))->values(),
+            'trips'   => $trips->map(fn (SavedTrip $t) => $this->tripRow($t, $sites))->values(),
             'credits' => $this->credits->balance(auth()->user()),
         ], 'Saved trips.');
     }
@@ -466,7 +487,7 @@ class TripPlannerController extends BaseController
      * traveller was given, and it has to keep reading the same after a site is
      * renamed or unpublished.
      */
-    private function tripRow(SavedTrip $trip): array
+    private function tripRow(SavedTrip $trip, ?Collection $sites = null): array
     {
         $itinerary = $trip->itinerary ?? [];
         $days      = $itinerary['days'] ?? [];
@@ -483,6 +504,40 @@ class TripPlannerController extends BaseController
             }
         }
 
+        // The first places, for the picture on the card. Names and kinds as
+        // stored, like the stop names above; the photo read live, because it
+        // is only decoration and one added since the trip was made belongs
+        // on it.
+        $preview = array_map(function (array $site) use ($sites) {
+            $live  = $sites?->get((int) ($site['id'] ?? 0));
+            $photo = $live?->gallery->first();
+
+            return [
+                'name'       => $site['name'] ?? null,
+                'mr_name'    => $site['mr_name'] ?? null,
+                'custom'     => (int) ($site['id'] ?? 0) < 0,
+                'image'      => $live ? $live->image : ($site['image'] ?? null),
+                'gallery'    => $photo ? [['path' => $photo->path]] : [],
+                // Codes only: enough for the app to draw the category's art
+                // where there is no photo.
+                'categories' => array_values(array_map(
+                    fn ($c) => ['code' => $c['code'] ?? null],
+                    (array) ($site['categories'] ?? [])
+                )),
+            ];
+        }, $this->previewStops($trip));
+
+        // The towns they chose, by name, in the order they chose them.
+        $towns = collect((array) data_get($trip->filters, 'town_site_ids', []))
+            ->map(fn ($id) => $sites?->get((int) $id))
+            ->filter()
+            ->map(fn (Site $town) => [
+                'name'    => $town->getRawOriginal('name'),
+                'mr_name' => $town->mr_name ?: null,
+            ])
+            ->values()
+            ->all();
+
         return [
             'id'         => (int) $trip->id,
             'title'      => $trip->title ?: ($itinerary['trip']['title'] ?? 'Your trip'),
@@ -490,6 +545,42 @@ class TripPlannerController extends BaseController
             'stop_count' => $stops,
             'stop_names' => array_slice($names, 0, 3),
             'created_at' => optional($trip->created_at)->toIso8601String(),
+            'towns'      => $towns,
+            'preview'    => $preview,
         ];
+    }
+
+    /**
+     * The first three different places a trip visits, as stored.
+     *
+     * A night's stay is left out: it is where they sleep, not what the trip
+     * is, and a homestay closing every night would fill the picture.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function previewStops(SavedTrip $trip): array
+    {
+        $seen = [];
+        $out  = [];
+
+        foreach (($trip->itinerary['days'] ?? []) as $day) {
+            foreach ($day['stops'] ?? [] as $stop) {
+                $site = $stop['site'] ?? null;
+                $id   = (int) ($site['id'] ?? 0);
+
+                if (!$site || $id === 0 || !empty($stop['stay']) || isset($seen[$id])) {
+                    continue;
+                }
+
+                $seen[$id] = true;
+                $out[]     = $site;
+
+                if (count($out) === 3) {
+                    return $out;
+                }
+            }
+        }
+
+        return $out;
     }
 }
