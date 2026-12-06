@@ -52,6 +52,8 @@ class CatalogController extends BaseController
             'max_price'           => ['nullable', 'numeric', 'min:0',
                                       Rule::when($request->filled('min_price'), ['gte:min_price'])],
             'booking_type'        => 'nullable|string|in:none,date_range,slot,quantity',
+            // The browse screen's tabs. See inGroup().
+            'group'               => 'nullable|string|in:stay,food,experience,produce,service',
             'search'              => 'nullable|string|max:100',
             'is_featured'         => 'nullable|boolean',
             'latitude'            => 'nullable|numeric|between:-90,90|required_with:longitude',
@@ -358,6 +360,59 @@ class CatalogController extends BaseController
         );
     }
 
+    /**
+     * The browse screen's tabs, answered from the whole catalogue.
+     *
+     * The app used to filter whatever page it had loaded, so a tab came up
+     * empty whenever the first fifteen listings held none of its kind. And a
+     * booking type alone is not a tab: a tour package books by date like a
+     * room, which put tours under Stays.
+     *
+     *   stay        booked by date, and a room or a stay (room_night, stay_package)
+     *   experience  booked by slot, or a tour (tour_package books by date)
+     *   produce     sold by quantity
+     *   food        no booking, and a menu, thali, food or meal category
+     *   service     whatever none of the others claims
+     *
+     * The app's cardStyleFor() draws the card for the same five, by the same
+     * rules — change one, change both.
+     */
+    private function inGroup($query, string $group): void
+    {
+        $like = fn($c, array $words) => $c->where(function ($w) use ($words) {
+            foreach ($words as $word) {
+                $w->orWhere('code', 'like', "%{$word}%");
+            }
+        });
+
+        $rules = [
+            'stay'       => fn($c) => $c->where('booking_type', 'date_range')
+                ->where(fn($w) => $like($w, ['stay', 'room'])),
+            'experience' => fn($c) => $c->where(fn($w) => $w
+                ->where('booking_type', 'slot')
+                ->orWhere(fn($t) => $t->where('booking_type', 'date_range')
+                    ->where(fn($x) => $like($x, ['tour'])))),
+            'produce'    => fn($c) => $c->where('booking_type', 'quantity'),
+            'food'       => fn($c) => $c->where('booking_type', 'none')
+                ->where(fn($w) => $like($w, ['menu', 'thali', 'food', 'meal'])),
+        ];
+
+        $query->whereHas('productCategory', function ($c) use ($group, $rules) {
+            if (isset($rules[$group])) {
+                $rules[$group]($c);
+
+                return;
+            }
+
+            // service: none of the above.
+            $c->whereNot(function ($n) use ($rules) {
+                foreach ($rules as $rule) {
+                    $n->orWhere(fn($w) => $rule($w));
+                }
+            });
+        });
+    }
+
     private function applyFilters($query, Request $request): void
     {
         $query
@@ -369,6 +424,8 @@ class CatalogController extends BaseController
                 fn($q) => $q->where('products.site_id', $request->site_id))
             ->when($request->filled('booking_type'),
                 fn($q) => $q->whereHas('productCategory', fn($c) => $c->where('booking_type', $request->booking_type)))
+            ->when($request->filled('group'),
+                fn($q) => $this->inGroup($q, (string) $request->group))
             ->when($request->boolean('is_featured'),
                 fn($q) => $q->where('products.is_featured', true))
             ->when($request->filled('search'),

@@ -423,4 +423,36 @@ class PublicCatalogTest extends ApiTestCase
         $this->assertSame(64, strlen($stored->getAttributes()['ip_hash']), 'sha256 hex');
         $this->assertStringNotContainsString('127.0.0.1', json_encode($stored->getAttributes()));
     }
+
+    public function test_each_browse_tab_is_answered_from_the_whole_catalogue(): void
+    {
+        $cat = fn (string $code, string $type) => ProductCategory::create([
+            'name' => ucfirst(str_replace('_', ' ', $code)), 'code' => $code,
+            'slug' => str_replace('_', '-', $code), 'booking_type' => $type,
+        ]);
+
+        $tour    = $cat('tour_package', 'date_range');
+        $ticket  = $cat('activity_ticket', 'slot');
+        $cashew  = $cat('cashew', 'quantity');
+        $vehicle = $cat('vehicle_rental', 'none');
+
+        $this->makeProduct(['name' => 'Sea View Room']);
+        $this->makeProduct(['name' => 'Malvani Thali', 'product_category_id' => $this->menuItem->id]);
+        $this->makeProduct(['name' => 'Sindhudurg Tour', 'product_category_id' => $tour->id]);
+        $this->makeProduct(['name' => 'Scuba Slot', 'product_category_id' => $ticket->id]);
+        $this->makeProduct(['name' => 'Cashew 1kg', 'product_category_id' => $cashew->id]);
+        $this->makeProduct(['name' => 'Ertiga', 'product_category_id' => $vehicle->id]);
+
+        $names = fn (string $group) => collect($this->list(['group' => $group])->json('data.data'))
+            ->pluck('name')->sort()->values()->all();
+
+        // A tour books by date like a room, and is still not a stay.
+        $this->assertSame(['Sea View Room'], $names('stay'));
+        $this->assertSame(['Scuba Slot', 'Sindhudurg Tour'], $names('experience'));
+        $this->assertSame(['Cashew 1kg'], $names('produce'));
+        $this->assertSame(['Malvani Thali'], $names('food'));
+        $this->assertSame(['Ertiga'], $names('service'));
+
+        $this->list(['group' => 'everything'], false);
+    }
 }
