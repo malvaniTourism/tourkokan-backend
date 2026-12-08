@@ -173,7 +173,10 @@ class SiteController extends BaseController
             $withArr = ['categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category'];
         }
 
-        $sites = Site::with($withArr);
+        // Only what a tourist may see: a business still under review, or rejected,
+        // was listed to everyone. Also the rule the category counts use
+        // (Category::liveSites), so a count and the list it opens agree.
+        $sites = Site::with($withArr)->approved();
 
         if (isValidReturn($request, 'category') == "emergency") {
             $category = Category::with('subCategories')->where('code', 'emergency')->first();
@@ -197,8 +200,13 @@ class SiteController extends BaseController
             $sites = $sites->where('parent_id', '=', $request->parent_id);
         }
 
-        if ($request->has('global')) {
-            $sites = $sites->whereNotNull('parent_id');
+        // Searching everything leaves out places with no town above them — the
+        // country, the districts, bus stands never placed — but not businesses.
+        // A category's own list leaves out nothing: its count does not, and
+        // requiring a town here opened "Railway Station (2)" or "Tour Operator (2)"
+        // onto an empty list or a short one.
+        if ($request->has('global') && !$request->filled('category')) {
+            $sites = $sites->where(fn ($q) => $q->whereNotNull('parent_id')->orWhereNotNull('user_id'));
         }
 
         if ($request->has('search')) {
