@@ -44,6 +44,7 @@ class SeedDemoTourOperator extends Command
     protected $signature = 'demo:tour-operator
                             {--photos= : Folder holding the photos each package names; generated images are used when absent}
                             {--admin= : Email of the admin who approves; defaults to the first admin or superadmin}
+                            {--town= : The town or village the business is in; defaults to Malvan}
                             {--purge : Remove the demo operator and everything it created, then stop}';
 
     protected $description = 'Onboard a demo tour operator with four tour packages through the API';
@@ -53,6 +54,9 @@ class SeedDemoTourOperator extends Command
 
     /** Hosts that are production whatever APP_ENV says. */
     public const PRODUCTION_HOSTS = ['tourkokan.com', 'www.tourkokan.com', 'api.tourkokan.com', 'admin.tourkokan.com'];
+
+    /** addSite's limit on a business photo (`image` max:2048, in KB). */
+    private const COVER_MAX_BYTES = 2048 * 1024;
 
     private Kernel $kernel;
 
@@ -119,6 +123,15 @@ class SeedDemoTourOperator extends Command
             return self::FAILURE;
         }
 
+        // The town the business is registered in, as the form asks for one
+        $townName = $this->option('town') ?: TourOperatorDemo::BUSINESS['town'];
+        $town     = Site::towns()->where('name', $townName)->first();
+        if (!$town) {
+            $this->error("There is no live town or village called \"{$townName}\" to register the business in. Pass --town=<name>.");
+
+            return self::FAILURE;
+        }
+
         // A real operator would spread this over minutes; one run would trip the
         // per-minute write and upload limits. They are lifted for this process only.
         foreach (['auth', 'otp', 'writes', 'uploads', 'api', 'admin'] as $limiter) {
@@ -158,22 +171,30 @@ class SeedDemoTourOperator extends Command
         $requestId = UserRoleRequest::where('user_id', $user->id)->where('status', 'pending')->value('id');
         $this->step('Admin approves the vendor role', $this->call_('approveRoleRequest', ['id' => $requestId, 'admin_note' => 'Welcome to Tourkokan.'], $adminToken, admin: true));
 
-        // 3. the business
+        // 3. the business — its cover is the first package's first photo, so its card
+        // in the place lists is not blank
+        $photos = $this->option('photos');
+        $cover  = $this->photo($photos, TourOperatorDemo::PACKAGES[0]['photos'][0], 'cover');
+        if ($cover->getSize() > self::COVER_MAX_BYTES) {
+            $this->line('<fg=yellow>!</> ' . TourOperatorDemo::PACKAGES[0]['photos'][0]
+                . ' is over addSite\'s 2 MB limit; the business gets no cover photo.');
+            $cover = null;
+        }
+
         $site = $this->step('Register the business', $this->call_('addSite', [
             'name' => $business['name'], 'tag_line' => $business['tag_line'],
-            'categories' => [$tourOperator->id], 'description' => $business['description'],
+            'categories' => [$tourOperator->id], 'parent_id' => $town->id, 'description' => $business['description'],
             'latitude' => $business['latitude'], 'longitude' => $business['longitude'],
             'pin_code' => $business['pin_code'], 'phone' => $business['phone'], 'whatsapp' => $business['whatsapp'],
             'domain_name' => $business['domain_name'], 'social_media' => json_encode($business['social_media']),
             'reg_type' => $business['reg_type'], 'reg_number' => $business['reg_number'], 'consent' => true,
-        ], $token))['data'];
+        ], $token, files: $cover ? ['image' => $cover] : []))['data'];
 
         $this->step('Admin approves the business', $this->call_('approveSite', ['id' => $site['id']], $adminToken, admin: true));
         $this->step('Admin verifies the registration', $this->call_('verifySiteRegistration', ['id' => $site['id'], 'decision' => 'verified'], $adminToken, admin: true));
 
         // 4. the packages
-        $photos = $this->option('photos');
-        $made   = [];
+        $made = [];
 
         foreach (TourOperatorDemo::PACKAGES as $i => $package) {
             $product = $this->step("Add \"{$package['name']}\"", $this->call_('addProduct', array_filter([
@@ -304,6 +325,9 @@ class SeedDemoTourOperator extends Command
         $products   = Product::withTrashed()->whereIn('site_id', $siteIds)->get();
         $productIds = $products->pluck('id');
         $media      = Gallery::where('galleryable_type', Product::class)->whereIn('galleryable_id', $productIds)->get();
+        // The business's own cover; the sites are deleted by query below, which
+        // nothing cleans up after.
+        $siteFiles  = DB::table('sites')->whereIn('id', $siteIds)->pluck('image')->filter();
 
         DB::transaction(function () use ($user, $siteIds, $productIds, $media) {
             Gallery::whereIn('id', $media->pluck('id'))->delete();
@@ -324,6 +348,12 @@ class SeedDemoTourOperator extends Command
         foreach ($media as $item) {
             $raw = $item->getRawOriginal('path');
             if ($raw && !str_starts_with($raw, 'http')) {
+                Storage::delete($raw);
+            }
+        }
+
+        foreach ($siteFiles as $raw) {
+            if (!str_starts_with($raw, 'http')) {
                 Storage::delete($raw);
             }
         }

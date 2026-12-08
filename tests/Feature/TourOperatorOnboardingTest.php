@@ -73,6 +73,8 @@ class TourOperatorOnboardingTest extends ApiTestCase
         $this->admin        = $this->userWithRole('admin');
         $this->tourOperator = Category::where('code', 'tour_operator')->firstOrFail();
         $this->tourPackage  = ProductCategory::where('code', 'tour_package')->firstOrFail();
+        // The town the operator picks in the form (and the demo command registers it in)
+        $this->town(TourOperatorDemo::BUSINESS['town']);
     }
 
     protected function tearDown(): void
@@ -191,6 +193,7 @@ class TourOperatorOnboardingTest extends ApiTestCase
             'name'         => $business['name'],
             'tag_line'     => $business['tag_line'],
             'categories'   => [$this->tourOperator->id],
+            'parent_id'    => Site::towns()->where('name', $business['town'])->value('id'),
             'description'  => $business['description'],
             'latitude'     => $business['latitude'],
             'longitude'    => $business['longitude'],
@@ -211,6 +214,7 @@ class TourOperatorOnboardingTest extends ApiTestCase
         $this->assertSame($business['name'], $site->name);
         $this->assertSame($business['tag_line'], $site->tag_line);
         $this->assertSame($business['description'], $site->description);
+        $this->assertSame($business['town'], $site->site->getRawOriginal('name'), 'in the town the operator picked');
         $this->assertEqualsWithDelta($business['latitude'], (float) $site->latitude, 0.000001);
         $this->assertEqualsWithDelta($business['longitude'], (float) $site->longitude, 0.000001);
         $this->assertSame($business['pin_code'], (string) $site->pin_code);
@@ -827,7 +831,7 @@ class TourOperatorOnboardingTest extends ApiTestCase
         $this->assertApiFailure($this->post('/api/v2/uploadProductMedia', ['id' => $id, 'image' => UploadedFile::fake()->image('b.jpg')]));
 
         $this->assertApiFailure($this->postJson('/api/v2/addSite', [
-            'name' => 'Second branch', 'categories' => [$this->tourOperator->id],
+            'name' => 'Second branch', 'categories' => [$this->tourOperator->id], 'parent_id' => Site::towns()->value('id'),
             'description' => 'A second office in Vengurla for the northern tours.', 'latitude' => 15.86, 'longitude' => 73.63,
         ]));
     }

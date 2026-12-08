@@ -3,6 +3,8 @@
 namespace Tests;
 
 use App\Models\AppVersion;
+use App\Models\Category;
+use App\Models\Site;
 use App\Models\Roles;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -51,6 +53,28 @@ abstract class ApiTestCase extends TestCase
         $user->roles()->attach($role->id);
 
         return $user;
+    }
+
+    /**
+     * A live village a business can be registered in: addSite and vendorOnboard
+     * require one (App\Rules\Town).
+     */
+    protected function town(string $name = 'Malvan'): Site
+    {
+        $village = Category::firstOrCreate(
+            ['code' => 'village'],
+            ['name' => 'Village', 'mr_name' => 'गाव', 'icon' => '', 'status' => true]
+        );
+
+        // forceFill: mr_name is not mass-assignable
+        $town = (new Site)->forceFill([
+            'name' => $name, 'mr_name' => $name, 'description' => 'A Kokan town used for testing purposes.',
+            'status' => true, 'submission_status' => 'approved', 'latitude' => 16.06, 'longitude' => 73.47,
+        ]);
+        $town->save();
+        $town->categories()->attach($village->id);
+
+        return $town;
     }
 
     /**

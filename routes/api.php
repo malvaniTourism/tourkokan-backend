@@ -228,6 +228,8 @@ Route::group(['middleware' => ['premiddleware', 'throttle:auth'], 'prefix' => 'v
 Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], function ($router) {
     Route::post('sites', [SiteController::class, 'sites']);
     Route::post('getSite', [SiteController::class, 'getSite']);
+    // The towns a business can be registered in — the town pickers in the forms.
+    Route::post('towns', [SiteController::class, 'towns']);
 
     Route::post('landingpage', [LandingPageController::class, 'index']);
 

@@ -8,6 +8,7 @@ use App\Models\ProductCategory;
 use App\Models\Roles;
 use App\Models\Site;
 use App\Models\UserRoleRequest;
+use App\Rules\Town;
 use App\Services\ProductService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -72,7 +73,7 @@ class VendorOnboardController extends BaseController
             ],
             'categories'   => 'required|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            'parent_id'    => ['required', new Town],  // the town it is in
             'description'  => 'required|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',

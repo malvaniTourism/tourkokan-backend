@@ -94,7 +94,7 @@ class MarketplaceContactAndBusinessTest extends ApiTestCase
         $this->assertApiSuccess(
             $this->actingAs($this->vendor, 'api')->postJson('/api/v2/addSite', [
                 'name' => 'New Outlet', 'description' => 'A brand new outlet for the marketplace tests here.',
-                'categories' => [$this->hotelRooms->id], 'latitude' => 16.1, 'longitude' => 73.5,
+                'categories' => [$this->hotelRooms->id], 'parent_id' => $this->town()->id, 'latitude' => 16.1, 'longitude' => 73.5,
                 'phone' => '02362 111222', 'whatsapp' => '9800000000',
             ])
         );
@@ -107,7 +107,7 @@ class MarketplaceContactAndBusinessTest extends ApiTestCase
         $this->assertApiFailure(
             $this->actingAs($this->vendor, 'api')->postJson('/api/v2/addSite', [
                 'name' => 'Bad Phone', 'description' => 'A business whose phone is not a phone number here.',
-                'categories' => [$this->hotelRooms->id], 'latitude' => 16.1, 'longitude' => 73.5,
+                'categories' => [$this->hotelRooms->id], 'parent_id' => $this->town()->id, 'latitude' => 16.1, 'longitude' => 73.5,
                 'phone' => 'call-me-maybe',
             ]),
             422

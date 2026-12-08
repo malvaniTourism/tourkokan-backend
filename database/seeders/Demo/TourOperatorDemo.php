@@ -34,6 +34,7 @@ final class TourOperatorDemo
                         . 'Sawantwadi palace. Every tour has a local guide who speaks Marathi, Hindi and English.',
         'latitude'     => 16.0612,
         'longitude'    => 73.4636,
+        'town'         => 'Malvan',
         'pin_code'     => '416606',
         'phone'        => '9000000102',
         'whatsapp'     => '9000000101',

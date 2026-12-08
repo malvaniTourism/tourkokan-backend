@@ -44,6 +44,7 @@ class VendorOnboardTest extends ApiTestCase
         return $extra + [
             'name'        => 'Sagar Resort Tarkarli',
             'categories'  => [$category->id],
+            'parent_id'   => Site::towns()->value('id') ?? $this->town('Tarkarli')->id,
             'description' => 'A sea-facing resort in Tarkarli with AC and non-AC rooms.',
             'latitude'    => 16.0512,
             'longitude'   => 73.4680,

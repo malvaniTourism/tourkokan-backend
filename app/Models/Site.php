@@ -132,6 +132,18 @@ class Site extends Model
         return $query->where('submission_status', 'approved')->where('status', true);
     }
 
+    /** The kinds of place a business can be in. */
+    public const TOWN_CATEGORY_CODES = ['city', 'village'];
+
+    /**
+     * The towns a business can be registered in: live cities and villages.
+     */
+    public function scopeTowns($query)
+    {
+        return $query->approved()
+            ->whereHas('categories', fn ($q) => $q->whereIn('code', self::TOWN_CATEGORY_CODES));
+    }
+
     /**
      * Products listed against this business.
      */

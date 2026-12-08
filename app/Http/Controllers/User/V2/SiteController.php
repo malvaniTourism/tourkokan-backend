@@ -6,6 +6,7 @@ use App\Models\Site;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\Category;
+use App\Rules\Town;
 use App\Services\SiteService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -239,6 +240,43 @@ class SiteController extends BaseController
         return $this->sendResponse($sites, 'Sites successfully Retrieved...!');
     }
 
+    /**
+     * POST /api/v2/towns — the towns a business can be registered in (Site::towns),
+     * for the town pickers in the app and on the website.
+     *
+     * Each comes with the taluka it is in, so a village reads "Tarkarli · Malvan",
+     * and with both its names as stored: the website chooses the language in the
+     * browser, so it cannot use the name the account's language picks.
+     */
+    public function towns()
+    {
+        $towns = Site::towns()
+            ->with('site:id,name,mr_name')
+            ->orderBy('name')
+            ->get(['id', 'name', 'mr_name', 'parent_id'])
+            ->map(fn (Site $town) => [
+                'id'      => $town->id,
+                'name'    => $this->clean($town->getRawOriginal('name')),
+                'mr_name' => $this->clean($town->mr_name),
+                'area'    => $this->clean($town->site?->getRawOriginal('name')),
+                'mr_area' => $this->clean($town->site?->mr_name),
+            ]);
+
+        return $this->sendResponse($towns, 'Towns fetched.');
+    }
+
+    /**
+     * A name as typed in by hand, without the spaces around it — some imported
+     * Marathi names end in a no-break space, which PHP's trim() keeps and which
+     * would stop "starts with" matching in the pickers.
+     */
+    private function clean(?string $name): ?string
+    {
+        $name = $name === null ? null : preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $name);
+
+        return $name === '' ? null : $name;
+    }
+
     // ── Site Onboarding (user submits / manages own listings) ────────────────
 
     public function parseMapUrl(Request $request)
@@ -307,7 +345,9 @@ class SiteController extends BaseController
             ],
             'categories'   => 'required|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            // The town the business is in, chosen in the form: it is where the
+            // town's page lists it and what its card says it is in.
+            'parent_id'    => ['required', new Town],
             'description'  => 'required|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',
@@ -468,7 +508,7 @@ class SiteController extends BaseController
             ],
             'categories'   => 'sometimes|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            'parent_id'    => ['sometimes', 'required', new Town],
             'description'  => 'sometimes|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',
