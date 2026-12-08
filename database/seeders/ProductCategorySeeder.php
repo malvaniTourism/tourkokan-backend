@@ -114,12 +114,23 @@ class ProductCategorySeeder extends Seeder
         ],
         'tour_package' => [
             'Tour Package', 'सहल पॅकेज', 'date_range',
+            // keep in step with 2026_12_08_000001_give_tour_packages_a_full_schema
             [
-                'days'       => ['type' => 'int',   'label' => 'Days', 'required' => true, 'min' => 1, 'max' => 30],
-                'nights'     => ['type' => 'int',   'label' => 'Nights', 'min' => 0, 'max' => 30],
-                'group_size' => ['type' => 'int',   'label' => 'Max group size', 'min' => 1],
-                'includes'   => ['type' => 'multi', 'label' => 'Includes', 'options' => ['Transport', 'Stay', 'Meals', 'Guide', 'Tickets']],
-                'itinerary'  => ['type' => 'text',  'label' => 'Itinerary', 'max' => 5000],
+                'days'                => ['order' => 1, 'type' => 'int', 'label' => 'Days', 'mr_label' => 'दिवस', 'required' => true, 'min' => 1, 'max' => 30],
+                'nights'              => ['order' => 2, 'type' => 'int', 'label' => 'Nights', 'mr_label' => 'रात्री', 'min' => 0, 'max' => 30],
+                'start_point'         => ['order' => 3, 'type' => 'string', 'label' => 'Starts from', 'mr_label' => 'सुरुवातीचे ठिकाण', 'max' => 150],
+                'pickup_points'       => ['order' => 4, 'type' => 'list', 'label' => 'Pickup points', 'mr_label' => 'पिकअप ठिकाणे', 'max_items' => 10, 'max' => 150],
+                'departs'             => ['order' => 5, 'type' => 'multi', 'label' => 'Departs on', 'mr_label' => 'सहल सुटण्याचे दिवस', 'options' => ['Daily', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'On request']],
+                'min_group_size'      => ['order' => 6, 'type' => 'int', 'label' => 'Min group size', 'mr_label' => 'किमान गट', 'min' => 1, 'max' => 100],
+                'group_size'          => ['order' => 7, 'type' => 'int', 'label' => 'Max group size', 'mr_label' => 'जास्तीत जास्त गट', 'min' => 1, 'max' => 200],
+                'includes'            => ['order' => 8, 'type' => 'multi', 'label' => 'Includes', 'mr_label' => 'समाविष्ट', 'options' => ['Transport', 'Stay', 'Meals', 'Guide', 'Tickets', 'Boating', 'Snorkelling', 'Water sports', 'Pickup & drop']],
+                'itinerary'           => ['order' => 9, 'type' => 'list', 'label' => 'Day-by-day itinerary', 'mr_label' => 'दिवसनिहाय कार्यक्रम', 'max_items' => 30, 'max' => 1000],
+                'inclusions'          => ['order' => 10, 'type' => 'list', 'label' => "What's included", 'mr_label' => 'काय समाविष्ट आहे', 'max_items' => 20, 'max' => 200],
+                'exclusions'          => ['order' => 11, 'type' => 'list', 'label' => 'Not included', 'mr_label' => 'काय समाविष्ट नाही', 'max_items' => 20, 'max' => 200],
+                'languages'           => ['order' => 12, 'type' => 'multi', 'label' => 'Guide languages', 'mr_label' => 'मार्गदर्शकाच्या भाषा', 'options' => ['Marathi', 'Hindi', 'English', 'Konkani']],
+                'difficulty'          => ['order' => 13, 'type' => 'enum', 'label' => 'Difficulty', 'mr_label' => 'कठीणता', 'options' => ['Easy', 'Moderate', 'Challenging']],
+                'things_to_carry'     => ['order' => 14, 'type' => 'list', 'label' => 'Things to carry', 'mr_label' => 'सोबत काय घ्यावे', 'max_items' => 20, 'max' => 150],
+                'cancellation_policy' => ['order' => 15, 'type' => 'text', 'label' => 'Cancellation policy', 'mr_label' => 'रद्द करण्याचे धोरण', 'max' => 2000],
             ],
         ],
         'guide_service' => [

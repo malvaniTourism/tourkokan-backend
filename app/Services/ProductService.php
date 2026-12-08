@@ -67,9 +67,9 @@ class ProductService
      *
      * @return array{0: array, 1: array} [castAttributes, errors]
      */
-    public function validateAttributes(ProductCategory $category, array $attributes): array
+    public function validateAttributes(ProductCategory $category, array $attributes, bool $enforceRequired = true): array
     {
-        return $this->attributeValidator->validate($category, $attributes);
+        return $this->attributeValidator->validate($category, $attributes, $enforceRequired);
     }
 
     /**

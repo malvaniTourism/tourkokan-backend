@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Services\VendorNotifier;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 /**
  * Admin moderation of vendor listings.
@@ -56,7 +57,7 @@ class ProductController extends BaseController
     public function getProductAdmin(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'id' => 'required|numeric|exists:products,id',
+            'id' => ['required', 'numeric', Rule::exists('products', 'id')->whereNull('deleted_at')],
         ]);
 
         if ($validator->fails()) {
@@ -80,7 +81,7 @@ class ProductController extends BaseController
     public function approveProduct(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'id' => 'required|numeric|exists:products,id',
+            'id' => ['required', 'numeric', Rule::exists('products', 'id')->whereNull('deleted_at')],
         ]);
 
         if ($validator->fails()) {
@@ -111,7 +112,7 @@ class ProductController extends BaseController
     public function rejectProduct(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'id'               => 'required|numeric|exists:products,id',
+            'id'               => ['required', 'numeric', Rule::exists('products', 'id')->whereNull('deleted_at')],
             'rejection_reason' => 'required|string|max:1000',
         ]);
 
@@ -140,7 +141,7 @@ class ProductController extends BaseController
     public function featureProduct(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'id'          => 'required|numeric|exists:products,id',
+            'id'          => ['required', 'numeric', Rule::exists('products', 'id')->whereNull('deleted_at')],
             'is_featured' => 'required|boolean',
         ]);
 

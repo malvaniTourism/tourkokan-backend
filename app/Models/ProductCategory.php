@@ -58,8 +58,37 @@ class ProductCategory extends Model
      * {@see \App\Services\ProductAttributeValidator} and by the app's dynamic form renderer.
      */
     public const ATTRIBUTE_TYPES = [
-        'string', 'text', 'int', 'decimal', 'bool', 'enum', 'multi', 'date', 'time',
+        'string', 'text', 'int', 'decimal', 'bool', 'enum', 'multi', 'date', 'time', 'list',
     ];
+
+    /**
+     * The schema, in the order its fields should be shown.
+     *
+     * MySQL's JSON type does not keep object keys in the order they were written — it
+     * re-sorts them, shortest key first — so the app's Add-Product form and the detail
+     * page would list a tour's "days, nights, departs, includes…" in whatever order the
+     * key lengths gave. A field may carry an `order`; fields that have one come first,
+     * in that order, and the rest follow as stored, so schemas without it read as before.
+     */
+    public function getAttributeSchemaAttribute($value): ?array
+    {
+        $schema = is_array($value) ? $value : json_decode($value ?? 'null', true);
+
+        if (!is_array($schema)) {
+            return null;
+        }
+
+        $position = 0;
+        $keyed    = [];
+
+        foreach ($schema as $key => $spec) {
+            $keyed[$key] = [is_array($spec) && isset($spec['order']) ? 0 : 1, $spec['order'] ?? 0, $position++];
+        }
+
+        uksort($schema, fn ($a, $b) => $keyed[$a] <=> $keyed[$b]);
+
+        return $schema;
+    }
 
     public function parent()
     {

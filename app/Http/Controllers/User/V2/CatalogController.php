@@ -91,8 +91,11 @@ class CatalogController extends BaseController
 
         $product = Product::live()
             ->with([
-                'productCategory:id,name,mr_name,code,booking_type',
-                'site:id,name,mr_name,logo,image,latitude,longitude,pin_code,social_media,domain_name,phone,whatsapp,parent_id,verification_status',
+                // the schema carries each attribute's label and mr_label, so the app can
+                // show "Pickup points" rather than the raw key `pickup_points`
+                'productCategory:id,name,mr_name,code,booking_type,attribute_schema',
+                // user_id is what lets the app open the vendor's profile from a product
+                'site:id,user_id,name,mr_name,logo,image,latitude,longitude,pin_code,social_media,domain_name,phone,whatsapp,parent_id,verification_status',
                 'site.site:id,name,mr_name',
                 'variants' => fn($q) => $q->active(),
                 'gallery',
@@ -318,6 +321,9 @@ class CatalogController extends BaseController
                 'products.base_price', 'products.sale_price', 'products.currency',
                 'products.unit', 'products.is_featured', 'products.fulfilment_type',
                 'products.views_count', 'products.leads_count', 'products.created_at',
+                // a card shows a tour's "3D / 2N" and a room's guests, and when a
+                // seasonal listing runs, without opening the detail page
+                'products.attributes', 'products.available_from', 'products.available_to',
             ])
             ->with([
                 'productCategory:id,name,mr_name,code,booking_type',

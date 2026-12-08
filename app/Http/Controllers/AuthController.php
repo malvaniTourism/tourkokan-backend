@@ -554,11 +554,10 @@ class AuthController extends BaseController
 
         $user->load(['favourites.favouritable', 'rating', 'commentsOfUser', 'commentsOnUser', 'contacts', 'addresses']);
 
-        // Calculate the sum of wallet amounts
-        $walletsSum = $user->wallets()->sum('amount');
-
-        // Attach the sum to the user model
-        $user->wallets_sum_amount = $walletsSum;
+        // The wallet total, as `wallets_sum_amount`. loadSum marks it as already in sync;
+        // assigning the property instead left it dirty on the authenticated user, so a
+        // later save of that same instance (updateProfile) tried to write it as a column.
+        $user->loadSum('wallets', 'amount');
 
         return $this->sendResponse($user, 'User Fetched..!');
     }

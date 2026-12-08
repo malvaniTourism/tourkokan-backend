@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 /**
  * Vendor product management — the surface the React Native app drives.
@@ -79,7 +80,7 @@ class ProductController extends BaseController
     {
         $request->merge($this->decodeJsonInput($request));
 
-        $validator = Validator::make($request->all(), $this->rules() + [
+        $validator = Validator::make($request->all(), $this->rules(null) + [
             'site_id'             => 'required|numeric|exists:sites,id',
             'product_category_id' => 'required|numeric|exists:product_categories,id',
             'name'                => 'required|string|between:2,150',
@@ -123,9 +124,12 @@ class ProductController extends BaseController
 
         $category = ProductCategory::find($request->product_category_id);
 
+        // A new product is always a draft, and a draft may be half-filled — required
+        // details are enforced when it is submitted for review, not on every save.
         [$attributes, $attributeErrors] = $this->products->validateAttributes(
             $category,
-            $request->input('attributes') ?? []
+            $request->input('attributes') ?? [],
+            false
         );
 
         if ($attributeErrors) {
@@ -162,16 +166,23 @@ class ProductController extends BaseController
     {
         $request->merge($this->decodeJsonInput($request));
 
-        $validator = Validator::make($request->all(), $this->rules() + [
-            'id'   => 'required|numeric|exists:products,id',
+        $idCheck = Validator::make($request->all(), [
+            'id' => ['required', 'numeric', Rule::exists('products', 'id')->whereNull('deleted_at')],
+        ]);
+
+        if ($idCheck->fails()) {
+            return $this->sendError($idCheck->errors(), '', 422);
+        }
+
+        $product = Product::with('site', 'productCategory')->find($request->id);
+
+        $validator = Validator::make($request->all(), $this->rules($product) + [
             'name' => 'sometimes|string|between:2,150',
         ]);
 
         if ($validator->fails()) {
             return $this->sendError($validator->errors(), '', 422);
         }
-
-        $product = Product::with('site', 'productCategory')->find($request->id);
 
         if (!auth()->user()->can('update', $product)) {
             return $this->sendError('Product not found or not yours.', '', 404);
@@ -180,9 +191,12 @@ class ProductController extends BaseController
         $input = $this->payload($request);
 
         if ($request->has('attributes')) {
+            // Only a draft may stay half-filled; any other edit sends the listing back to
+            // review, so it must be complete.
             [$attributes, $attributeErrors] = $this->products->validateAttributes(
                 $product->productCategory,
-                $request->input('attributes') ?? []
+                $request->input('attributes') ?? [],
+                $product->status !== 'draft'
             );
 
             if ($attributeErrors) {
@@ -526,8 +540,13 @@ class ProductController extends BaseController
             'sale_price' => 'nullable|numeric|min:0|lte:price',
             'stock'         => 'nullable|integer|min:0',
             'min_order_qty' => 'nullable|integer|min:1',
-            'max_order_qty' => 'nullable|integer|min:1|gte:min_order_qty',
-            'is_default'    => 'nullable|boolean',
+            'max_order_qty' => ['nullable', 'integer', 'min:1', function ($attr, $value, $fail) use ($request) {
+                $min = $request->input('min_order_qty');
+                if ($value !== null && is_numeric($min) && (int) $value < (int) $min) {
+                    $fail('The max order quantity must be at least the min order quantity.');
+                }
+            }],
+            'is_default'    => ['nullable', 'in:0,1,true,false,on,off'],
             'sort_order'    => 'nullable|integer|min:0',
         ]);
 
@@ -545,6 +564,8 @@ class ProductController extends BaseController
             'name', 'sku', 'price', 'sale_price', 'stock',
             'min_order_qty', 'max_order_qty', 'sort_order',
         ]);
+
+        $wasApproved = $product->status === 'approved';
 
         $variant = DB::transaction(function () use ($request, $product, $data) {
             if ($request->filled('variant_id')) {
@@ -564,6 +585,10 @@ class ProductController extends BaseController
                 $variant->update(['is_default' => true]);
             }
 
+            // A price tier is what the traveller pays, so changing one on a live listing
+            // goes through moderation just like editing the product itself.
+            $product->update($this->products->statusAfterEdit($product));
+
             return $variant;
         });
 
@@ -571,7 +596,10 @@ class ProductController extends BaseController
             return $this->sendError('Variant not found on this product.', '', 404);
         }
 
-        return $this->sendResponse($product->fresh()->load('variants'), 'Variant saved.');
+        return $this->sendResponse(
+            $product->fresh()->load('variants'),
+            $wasApproved ? 'Variant saved and the listing sent for re-approval.' : 'Variant saved.'
+        );
     }
 
     /**
@@ -612,6 +640,8 @@ class ProductController extends BaseController
             $product->variants()->orderBy('sort_order')->first()?->update(['is_default' => true]);
         }
 
+        $product->update($this->products->statusAfterEdit($product));
+
         return $this->sendResponse($product->fresh()->load('variants'), 'Variant deleted.');
     }
 
@@ -620,15 +650,27 @@ class ProductController extends BaseController
     /**
      * Validation rules shared by add and update.
      */
-    private function rules(): array
+    private function rules(?Product $product): array
     {
+        // `lte:base_price` and `after_or_equal:available_from` fail outright when the other
+        // field is not in the request, so an edit that sends only a sale price (or only an
+        // end date) was refused. Compare against the stored value instead.
+        $effective = fn (string $field) => fn () => request()->has($field)
+            ? request()->input($field)
+            : $product?->getRawOriginal($field);
+
         return [
             'mr_name'        => 'nullable|string|between:2,150',
             'description'    => 'nullable|string|max:5000',
             'mr_description' => 'nullable|string|max:5000',
             'attributes'     => 'nullable|array',
             'base_price'     => 'nullable|numeric|min:0',
-            'sale_price'     => 'nullable|numeric|min:0|lte:base_price',
+            'sale_price'     => ['nullable', 'numeric', 'min:0', function ($attr, $value, $fail) use ($effective) {
+                $base = $effective('base_price')();
+                if ($value !== null && is_numeric($value) && is_numeric($base) && (float) $value > (float) $base) {
+                    $fail('The sale price must not be more than the base price.');
+                }
+            }],
             'unit'           => ['nullable', 'string', 'in:' . implode(',', Product::UNITS)],
 
             // C3 — collected from the day a listing is created, so the data is already
@@ -636,9 +678,15 @@ class ProductController extends BaseController
             // rate becomes a tax liability the moment orders start snapshotting it.
             'hsn_code'           => 'nullable|string|max:12|regex:/^[0-9]+$/',
             'tax_rate'           => ['nullable', 'numeric', 'in:' . implode(',', Product::TAX_RATES)],
-            'price_includes_tax' => 'nullable|boolean',
+            'price_includes_tax' => ['nullable', 'in:0,1,true,false,on,off'],
             'available_from' => 'nullable|date',
-            'available_to'   => 'nullable|date|after_or_equal:available_from',
+            'available_to'   => ['nullable', 'date', function ($attr, $value, $fail) use ($effective) {
+                $from = $effective('available_from')();
+                if ($value && $from && strtotime((string) $value) !== false
+                    && strtotime(substr((string) $value, 0, 10)) < strtotime(substr((string) $from, 0, 10))) {
+                    $fail('The end date must be on or after the start date.');
+                }
+            }],
             'sort_order'     => 'nullable|integer|min:0',
         ];
     }
@@ -653,12 +701,19 @@ class ProductController extends BaseController
      */
     private function payload(Request $request): array
     {
-        return $request->only([
+        $data = $request->only([
             'mr_name', 'description', 'mr_description',
             'base_price', 'sale_price', 'unit',
             'hsn_code', 'tax_rate', 'price_includes_tax',
             'available_from', 'available_to', 'sort_order',
         ]);
+
+        // multipart sends "true"/"false"
+        if (array_key_exists('price_includes_tax', $data) && $data['price_includes_tax'] !== null) {
+            $data['price_includes_tax'] = filter_var($data['price_includes_tax'], FILTER_VALIDATE_BOOLEAN);
+        }
+
+        return $data;
     }
 
     /**
@@ -677,7 +732,9 @@ class ProductController extends BaseController
         $missing = [];
 
         foreach ($schema as $key => $spec) {
-            if (($spec['required'] ?? false) && ($filled[$key] ?? null) === null) {
+            $value = $filled[$key] ?? null;
+
+            if (($spec['required'] ?? false) && ($value === null || $value === '' || $value === [])) {
                 $missing[] = $spec['label'] ?? $key;
             }
         }
