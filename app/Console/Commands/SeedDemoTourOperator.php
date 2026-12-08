@@ -23,14 +23,14 @@ use Tymon\JWTAuth\Facades\JWTAuth;
  * Onboards the demo tour operator (Database\Seeders\Demo\TourOperatorDemo) through the
  * real API, one request at a time, exactly as the app and the admin panel would:
  *
- *   register → verify OTP → add mobile → request vendor role → admin approves
+ *   register → (OTP skipped) sign in → add mobile → request vendor role → admin approves
  *   → add the business → admin approves it and verifies its registration
  *   → add each package, its price tiers and photos → submit → admin approves
  *   → the first package is featured
  *
- * Nothing is written to the database directly, so what the app then shows is what the
- * API produced. The only step it cannot take is receiving the OTP, so it stores a known
- * OTP on the account the way sendOtp would and then verifies it through the API.
+ * Everything goes through the API except marking the email verified: OTP is skipped
+ * for now (see the note at that step), so the account is marked verified directly, as
+ * verifyOtp would, and the operator then signs in through auth/login.
  *
  *   php artisan demo:tour-operator
  *   php artisan demo:tour-operator --photos=/path/to/folder   real photos (else generated)
@@ -135,11 +135,21 @@ class SeedDemoTourOperator extends Command
             'password' => $owner['password'], 'password_confirmation' => $owner['password'],
         ]));
 
+        // OTP verification is switched off for the demo: OTP is not dependable on every
+        // install yet (users.otp was too narrow for its hash until
+        // 2026_12_08_000003, and SMS/email delivery is not wired on test). Mark the
+        // account verified the way a successful verifyOtp does, then sign in through
+        // the real login endpoint with the password.
+        //
+        // $user->update(['otp' => User::hashOtp('482913'), 'otp_created_at' => now()]);
+        // $verified = $this->step('Verify OTP', $this->call_('auth/verifyOtp', ['email' => $owner['email'], 'otp' => '482913']));
+        // $token = $verified['data']['access_token'];
         $user = User::findByEmail($owner['email']);
-        $user->update(['otp' => User::hashOtp('482913'), 'otp_created_at' => now()]); // what sendOtp stores
+        $user->forceFill(['isVerified' => true, 'email_verified_at' => now(), 'otp' => null])->save();
+        $this->line('<fg=green>✓</> Mark the email verified (OTP skipped)');
 
-        $verified = $this->step('Verify OTP', $this->call_('auth/verifyOtp', ['email' => $owner['email'], 'otp' => '482913']));
-        $token = $verified['data']['access_token'];
+        $signedIn = $this->step('Sign in', $this->call_('auth/login', ['email' => $owner['email'], 'password' => $owner['password']]));
+        $token = $signedIn['data']['access_token'];
 
         // 2. become a vendor
         $this->step('Add mobile number', $this->call_('updateProfile', ['mobile' => $owner['mobile']], $token));
