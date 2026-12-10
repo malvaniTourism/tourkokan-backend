@@ -235,7 +235,11 @@ class TripPlannerController extends BaseController
 
         $this->credits->grantSignupCredits($user);
 
-        $result = $this->planner->planFromForm($user, $request->validated());
+        $result = $this->planner->planFromForm(
+            $user,
+            \Illuminate\Support\Arr::except($request->validated(), ['trip_id']),
+            $request->integer('trip_id') ?: null,
+        );
 
         if (!$result['ok']) {
             return $this->sendError(

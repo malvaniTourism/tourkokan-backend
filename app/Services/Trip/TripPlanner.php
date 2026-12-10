@@ -219,9 +219,16 @@ class TripPlanner
      * that point deletes the row again: a `draft` with no places in it would
      * become the traveller's open cart and hide the one they were filling.
      *
+     * `$draftId` is the draft the form was filled on. When it is given (and is
+     * the caller's own draft), that draft BECOMES the planned trip, as it does
+     * when planning from the cart. Planning used to make a second trip and
+     * leave the draft holding every answer, so the next "plan a trip" opened
+     * the form already filled in with the last one. A draft is never deleted
+     * on a refusal: it is the traveller's open cart.
+     *
      * @return array{ok: bool, itinerary: array|null, reason: string|null, log_id: int|null, trip_id: int|null}
      */
-    public function planFromForm(User $user, array $filters): array
+    public function planFromForm(User $user, array $filters, ?int $draftId = null): array
     {
         $set = $this->resolveFilters($filters);
 
@@ -229,17 +236,26 @@ class TripPlanner
             return $this->refuse($set['reason']) + ['trip_id' => null];
         }
 
-        $trip = SavedTrip::create([
-            'user_id'      => $user->id,
-            'status'       => 'draft',
+        $draft = $draftId
+            ? SavedTrip::where('id', $draftId)->where('user_id', $user->id)->drafts()->first()
+            : null;
+
+        $values = [
             'days'         => $set['days'],
             'base_site_id' => $set['anchors']->first()->id,
             'filters'      => $set['filters'],
             'title'        => $filters['title'] ?? null,
-        ]);
+        ];
+
+        // A draft is left exactly as it is until the plan succeeds: a refusal
+        // must not rewrite the answers the traveller is still editing (the
+        // resolved filters carry no `days`, so a retry would plan 2 days).
+        $trip = $draft ?? SavedTrip::create(['user_id' => $user->id, 'status' => 'draft'] + $values);
 
         if (!$this->credits->spend($user, (int) $trip->id)) {
-            $trip->delete();
+            if (!$draft) {
+                $trip->delete();
+            }
 
             return $this->refuse('insufficient_credits') + ['trip_id' => null];
         }
@@ -260,9 +276,21 @@ class TripPlanner
 
         if (!$result['ok']) {
             $this->credits->refund($user, (int) $trip->id);
-            $trip->delete();
+            if (!$draft) {
+                $trip->delete();
+            }
 
             return $result + ['trip_id' => null];
+        }
+
+        if ($draft) {
+            // Its own answers kept, the planner's resolved ones over them.
+            $draft->update([
+                'days'         => $values['days'],
+                'base_site_id' => $values['base_site_id'],
+                'filters'      => array_replace((array) $draft->filters, $values['filters']),
+                'title'        => $values['title'] ?? $draft->title,
+            ]);
         }
 
         $this->persist($trip, $result['itinerary']);
