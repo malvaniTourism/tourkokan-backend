@@ -6,6 +6,7 @@ use App\Models\Route;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\RouteStops;
+use App\Support\NameSearch;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 
@@ -31,7 +32,7 @@ class RouteController extends BaseController
         $validator = Validator::make($request->all(), [
             'source_place_id' => 'nullable|required_with:destination_place_id|exists:sites,id',
             'destination_place_id' => 'nullable|required_with:source_place_id|exists:sites,id',
-            'search' => 'nullable|string|alpha|max:255',
+            'search' => NameSearch::RULE,
             'apitype' => 'required|string|max:255|in:list,dropdown',
             'with_stops' => 'sometimes|required|boolean:true,false',
             'per_page' => 'nullable|integer|max:30|min:1'
@@ -144,9 +145,9 @@ class RouteController extends BaseController
             DB::raw('(SELECT MAX(distance) FROM route_stops WHERE route_id = routes.id) AS distance')
         );
 
-        if ($request->has('search')) {
-            $search = $request->input('search');
-            $routes = $routes->where('name', 'like', $search . '%');
+        // "Malvan Kudal" or "kudal" both find "Malvan - Kudal". See NameSearch.
+        if ($term = NameSearch::term($request->input('search'))) {
+            NameSearch::whereWordStarts($routes, ['routes.name'], $term);
         }
 
         if ($request->source_place_id && $request->destination_place_id) {

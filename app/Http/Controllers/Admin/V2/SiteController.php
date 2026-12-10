@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\V2;
 use App\Models\Site;
 use App\Rules\ImageGuideline;
 use App\Services\VendorNotifier;
+use App\Support\NameSearch;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\Category;
@@ -19,7 +20,7 @@ class SiteController extends BaseController
     public function sites(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'search'    => 'sometimes|nullable|string|alpha|max:255',
+            'search'    => NameSearch::RULE,
             'type'      => 'sometimes|required|string|max:255|in:bus',
             'apitype'     => 'required|string|max:255|in:list,dropdown',
             'category'    => 'nullable|exists:categories,code',
@@ -85,8 +86,10 @@ class SiteController extends BaseController
             $sites = $sites->where(fn($q) => $q->whereNotNull('parent_id')->orWhereNotNull('user_id'));
         }
 
-        if ($request->filled('search')) {
-            $sites = $sites->where('name', 'like', $request->input('search') . '%');
+        // Any word of the name, in English or Marathi. See NameSearch.
+        if ($term = NameSearch::term($request->input('search'))) {
+            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term);
+            NameSearch::startsWithFirst($sites, 'sites.name', $term);
         }
         if ($request->has('type') && $request->input('type') == 'bus') {
             $sites = $sites->whereIn('bus_stop_type', ['Depo', 'Stop']);

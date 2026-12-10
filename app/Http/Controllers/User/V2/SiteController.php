@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\Category;
 use App\Rules\Town;
+use App\Support\NameSearch;
 use App\Services\SiteService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -126,7 +127,7 @@ class SiteController extends BaseController
         $user = auth()->user();
 
         $validator = Validator::make($request->all(), [
-            'search'    => 'sometimes|nullable|string|alpha|max:255',
+            'search'    => NameSearch::RULE,
             'type'      => 'sometimes|required|string|max:255|in:bus',
             'apitype'   => 'required|string|max:255|in:list,dropdown',
             'category'  => ($request->has('type') || $request->has('global')) ? 'nullable|exists:categories,code' : 'nullable|required_without:parent_id|exists:categories,code',
@@ -210,8 +211,11 @@ class SiteController extends BaseController
             $sites = $sites->where(fn ($q) => $q->whereNotNull('parent_id')->orWhereNotNull('user_id'));
         }
 
-        if ($request->has('search')) {
-            $sites = $sites->where('name', 'like', $request->input('search') . '%');
+        // Any word of the name, in English or Marathi; names that start with
+        // what was typed first. See NameSearch.
+        if ($term = NameSearch::term($request->input('search'))) {
+            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term);
+            NameSearch::startsWithFirst($sites, 'sites.name', $term);
         }
 
         if ($request->has('type') && $request->input('type') == 'bus') {
