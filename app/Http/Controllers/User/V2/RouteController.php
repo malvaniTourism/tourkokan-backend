@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Models\Route;
+use App\Services\RouteJourney;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\RouteStops;
@@ -179,6 +180,12 @@ class RouteController extends BaseController
         );
 
         $routes = $query->paginateSafe();
+
+        // Where the traveller gets on and off, with the times there: the list
+        // shows that, not the route from its origin. See RouteJourney.
+        if ($request->filled('source_place_id') && $request->filled('destination_place_id')) {
+            app(RouteJourney::class)->attach($routes->getCollection(), $sourceIds, $destIds);
+        }
 
         $request->attributes->set('log_meta_data', [
             'source_id'      => $request->source_place_id ? (int) $request->source_place_id : null,
