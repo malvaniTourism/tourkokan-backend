@@ -431,6 +431,10 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     // are standing in the middle of.
     Route::post('trip/myTrips', [TripPlannerController::class, 'myTrips']);
     Route::post('trip/getTrip', [TripPlannerController::class, 'getTrip']);
+    // The traveller's own edits to a plan. Free like the two above — it
+    // reaches no model — and throttled as a write.
+    Route::post('trip/updatePlan', [TripPlannerController::class, 'updatePlan'])
+        ->middleware('throttle:writes');
 
     Route::middleware(['vendor', 'throttle:writes'])->group(function () {
         Route::post('addSite', [SiteController::class, 'submitSite'])

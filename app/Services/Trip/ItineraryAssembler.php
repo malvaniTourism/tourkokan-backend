@@ -253,8 +253,12 @@ class ItineraryAssembler
     /**
      * Rebuild the plan from our own rows. The model's ordering and prose are
      * kept; every fact is re-read from the database.
+     *
+     * Public because a traveller's own edits go through it too (TripEditor):
+     * an edited plan is an ordering like the model's, and its stops, legs and
+     * facts are rebuilt the same way.
      */
-    private function rehydrate(
+    public function rehydrate(
         array $raw,
         array $clean,
         $extraSites = null,

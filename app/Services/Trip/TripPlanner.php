@@ -616,38 +616,7 @@ class TripPlanner
             'title'     => $trip->title ?: ($itinerary['trip']['title'] ?? null),
         ])->save();
 
-        // Re-planning replaces the previous appearances rather than stacking
-        // them, so a traveller regenerating five times does not read as five
-        // separate exposures for every business involved.
-        TripPlacement::where('trip_id', $trip->id)->delete();
-
-        $rows = [];
-        $now  = now();
-
-        foreach ($itinerary['days'] as $day) {
-            foreach (array_values($day['stops']) as $position => $stop) {
-                // Negative ids are the traveller's own pins. No business sits
-                // behind one, so there is no exposure to record — and no row
-                // for the foreign key to point at.
-                if ((int) $stop['site']['id'] < 0) {
-                    continue;
-                }
-
-                $rows[] = [
-                    'site_id'    => (int) $stop['site']['id'],
-                    'trip_id'    => (int) $trip->id,
-                    'user_id'    => (int) $trip->user_id,
-                    'day'        => (int) $day['day'],
-                    'position'   => $position,
-                    'created_at' => $now,
-                    'updated_at' => $now,
-                ];
-            }
-        }
-
-        if ($rows !== []) {
-            TripPlacement::insert($rows);
-        }
+        TripPlacement::recordFor($trip);
     }
 
     /**

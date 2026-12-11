@@ -7,6 +7,7 @@ use App\Http\Requests\Trip\BrowsePlacesRequest;
 use App\Http\Requests\Trip\PlanFromCartRequest;
 use App\Http\Requests\Trip\PlanTripRequest;
 use App\Http\Requests\Trip\QuoteTripRequest;
+use App\Http\Requests\Trip\UpdatePlanRequest;
 use App\Models\AiConfig;
 use App\Models\SavedTrip;
 use App\Models\Site;
@@ -15,6 +16,7 @@ use App\Services\Trip\CandidateFetcher;
 use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
+use App\Services\Trip\TripEditor;
 use App\Services\Trip\TripPlanner;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -33,6 +35,8 @@ use Illuminate\Support\Collection;
  *
  * `myTrips` and `getTrip` are read-only and spend nothing, so they sit behind
  * `auth:api` alone — a saved trip was already paid for when it was generated.
+ * `updatePlan` is the traveller's own edit of one; it reaches no model and is
+ * free too.
  */
 class TripPlannerController extends BaseController
 {
@@ -49,6 +53,7 @@ class TripPlannerController extends BaseController
         private CreditLedger $credits,
         private CandidateFetcher $candidates,
         private ItineraryAssembler $assembler,
+        private TripEditor $editor,
     ) {
     }
 
@@ -64,9 +69,18 @@ class TripPlannerController extends BaseController
      */
     public function places(BrowsePlacesRequest $request)
     {
-        $towns = $this->candidates->townsByIds(
-            array_map('intval', (array) $request->input('town_site_ids', []))
-        );
+        $townIds = array_map('intval', (array) $request->input('town_site_ids', []));
+        $adding  = false;
+
+        // Adding a place to a plan that has been made: the places around that
+        // trip's own towns, which the app does not hold for a saved trip.
+        if ($townIds === [] && $request->filled('trip_id')) {
+            $trip    = SavedTrip::where('user_id', auth()->id())->find($request->integer('trip_id'));
+            $townIds = $trip ? $this->editor->townIdsFor($trip) : [];
+            $adding  = true;
+        }
+
+        $towns = $this->candidates->townsByIds($townIds);
 
         if ($towns->isEmpty()) {
             return $this->sendError(
@@ -77,6 +91,13 @@ class TripPlannerController extends BaseController
         }
 
         $codes  = array_values(array_filter((array) $request->input('category_codes', [])));
+
+        // With no interests named, everything worth visiting — the kinds of
+        // place the form offers as interests — rather than every row near the
+        // town, which opened on a page of grampanchayat offices.
+        if ($codes === [] && $adding) {
+            $codes = array_column($this->candidates->interestOptions(), 'code');
+        }
         $radius = (float) ($request->input('radius_km') ?: AiConfig::get('default_radius_km', 40));
 
         // Not bounded by the model's candidate budget: browsing is not a
@@ -481,6 +502,52 @@ class TripPlannerController extends BaseController
             'itinerary' => $this->assembler->withPlaceFacts((array) $trip->itinerary),
             'credits'   => $this->credits->balance(auth()->user()),
         ], 'Saved trip.');
+    }
+
+    /**
+     * Save the traveller's own arrangement of a generated plan: places
+     * reordered, moved between days, removed or added, and times set by hand.
+     *
+     * Answers in the shape `getTrip` does, so the itinerary screen draws the
+     * saved result through the same path. Free — see TripEditor.
+     */
+    public function updatePlan(UpdatePlanRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        $result = $this->editor->update($trip, (array) $request->validated('days'));
+
+        if (!$result['ok']) {
+            return $this->sendError($this->editMessage($result['reason']), ['reason' => $result['reason']], 200);
+        }
+
+        return $this->sendResponse([
+            'trip_id'   => (int) $trip->id,
+            'itinerary' => $this->assembler->withPlaceFacts($result['itinerary']),
+            'credits'   => $this->credits->balance(auth()->user()),
+        ], 'Your changes are saved.');
+    }
+
+    /** Copy for a refused edit. The app says these in the reader's language. */
+    private function editMessage(?string $reason): string
+    {
+        return match ($reason) {
+            'days_changed'       => 'This plan has a different number of days now. Open it again and redo your changes.',
+            'place_unavailable'  => 'One of the places you added is no longer listed. Take it out and save again.',
+            'already_in_plan'    => 'A place appears twice in your plan. Keep it on one day only.',
+            'empty_day'          => 'Every day needs at least one place.',
+            'day_too_full'       => 'That is too many places for one day. Move some to another day.',
+            'not_a_stay'         => 'Only the places you were staying at can close a day.',
+            'stay_not_last'      => 'Where you sleep has to be the last stop of the day.',
+            'times_out_of_order' => 'Some times overlap. Each place has to start after you leave the one before.',
+            default              => 'We could not save your changes.',
+        };
     }
 
     /**
