@@ -25,7 +25,9 @@ use App\Models\AdminMessage;
 use App\Models\Contact;
 use App\Services\CategoryService;
 use App\Services\ContactService;
+use App\Services\NextDepartures;
 use App\Services\SiteService;
+use Illuminate\Support\Carbon;
 
 class LandingPageController extends BaseController
 {
@@ -38,6 +40,7 @@ class LandingPageController extends BaseController
         protected CategoryService $categoryService,
         protected ContactService $contactService,
         protected SiteService $siteService,
+        protected NextDepartures $nextDepartures,
     ) {
         $this->middleware('auth:api');
     }
@@ -50,7 +53,10 @@ class LandingPageController extends BaseController
     public function index(Request $request)
     {
         $validator = Validator::make($request->all(), [
-            'site_id' => 'sometimes|required|exists:sites,id'
+            'site_id' => 'sometimes|required|exists:sites,id',
+            // The traveller's own clock: with it, `routes` are the next buses
+            // leaving (see NextDepartures); without it, the latest five routes.
+            'datetime' => 'sometimes|required|date_format:Y-m-d H:i:s',
         ]);
 
         if ($validator->fails()) {
@@ -150,7 +156,7 @@ class LandingPageController extends BaseController
         $categorySites = $this->siteService->getTrending($request->filled('site_id') ? $request->site_id : null);
 
         #Routes
-        $routes = Route::with([
+        $routeQuery = Route::with([
             'routeStops:id,serial_no,route_id,site_id,arr_time,dept_time,total_time,delayed_time,distance',
             'routeStops.site:id,name,mr_name',
             'routeStops.site.categories:id,name,mr_name,icon',
@@ -159,13 +165,8 @@ class LandingPageController extends BaseController
             'destinationPlace:id,name,mr_name',
             'destinationPlace.categories:id,name,mr_name,icon',
             'busType:id,type,logo,meta_data'
-        ])->whereHas('routeStops', function ($query) use ($request) {
-            // write code to get user city
-            if ($request->has('site_id')) {
-                $query->where('site_id', $request->site_id);
-            }
-        })->select(
-            'id',
+        ])->select(
+            'routes.id',
             'source_place_id',
             'destination_place_id',
             'bus_type_id',
@@ -175,10 +176,20 @@ class LandingPageController extends BaseController
             'total_time',
             'delayed_time',
             DB::raw('ROUND((SELECT MAX(distance) FROM route_stops WHERE route_id = routes.id), 2) AS distance')
-        )
-        ->latest()
-        ->limit(5)
-        ->get();
+        );
+
+        $routes = $request->filled('datetime')
+            ? $this->nextDepartures->routes(
+                $routeQuery,
+                $request->filled('site_id') ? Site::find($request->site_id) : null,
+                $cities,
+                Carbon::createFromFormat('Y-m-d H:i:s', $request->datetime)
+            )
+            : $routeQuery->whereHas('routeStops', function ($query) use ($request) {
+                if ($request->has('site_id')) {
+                    $query->where('site_id', $request->site_id);
+                }
+            })->latest()->limit(5)->get();
 
         $blogs = Blog::latest()
             ->limit(5)
@@ -246,6 +257,8 @@ class LandingPageController extends BaseController
             $cachedData['cities'] = $cities;
             $cachedData['hot_sites'] = $hotSites;
             $cachedData['trending'] = $categorySites;
+            // The next buses move on with the clock; never the cached ones.
+            $cachedData['routes'] = $routes;
             $cachedData['unread_message_count'] = AdminMessage::where('user_id', auth()->id())
                 ->where('is_read', false)
                 ->count();

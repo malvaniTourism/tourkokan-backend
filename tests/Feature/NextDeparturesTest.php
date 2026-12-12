@@ -1,0 +1,231 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Category;
+use App\Models\Route;
+use App\Models\RouteStops;
+use App\Models\Site;
+use App\Models\User;
+use Tests\ApiTestCase;
+
+/**
+ * "Next buses from" a town: the landing page's `routes` when the app sends its
+ * date and time. See App\Services\NextDepartures.
+ */
+class NextDeparturesTest extends ApiTestCase
+{
+    private User $traveller;
+    private Category $city;
+    private Site $malvan;
+    private Site $malvanStand;
+    private Site $devgad;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->traveller   = $this->userWithRole('user');
+        $this->city        = Category::create(['name' => 'City', 'code' => 'city', 'icon' => '', 'status' => true]);
+        $this->malvan      = $this->taluka('Malvan', 'Malvan');
+        $this->malvanStand = $this->site('Malvan Bus Stand', 'Malvan', 'Stop');
+        $this->devgad      = $this->taluka('Devgad');
+    }
+
+    private function site(string $name, ?string $locality = null, ?string $stopType = null): Site
+    {
+        $site = (new Site)->forceFill([
+            'name' => $name, 'description' => 'A Kokan place used for testing purposes.',
+            'status' => true, 'submission_status' => 'approved',
+            'locality' => $locality, 'bus_stop_type' => $stopType,
+        ]);
+        $site->save();
+
+        return $site;
+    }
+
+    /** A taluka town: one of the landing page's `cities`. */
+    private function taluka(string $name, ?string $locality = null): Site
+    {
+        $site = $this->site($name, $locality);
+        $site->categories()->attach($this->city->id);
+
+        return $site;
+    }
+
+    /**
+     * A route through the given stops: [site, departure, km from origin].
+     *
+     * @param  array<int, array{0: Site, 1: string, 2: float}>  $stops
+     */
+    private function route(string $name, array $stops, string $endTime): Route
+    {
+        $route = Route::create([
+            'name'                 => $name,
+            'source_place_id'      => $stops[0][0]->id,
+            'destination_place_id' => end($stops)[0]->id,
+            'start_time'           => $stops[0][1],
+            'end_time'             => $endTime,
+            'status'               => true,
+        ]);
+
+        foreach ($stops as $i => [$site, $dept, $km]) {
+            RouteStops::create([
+                'route_id' => $route->id, 'site_id' => $site->id, 'serial_no' => $i + 1,
+                'dept_time' => $dept, 'distance' => $km,
+            ]);
+        }
+
+        return $route;
+    }
+
+    /** The landing page as the app asks for it at `$at` on 12 Dec 2026. */
+    private function landing(?Site $town, string $at = '08:00:00')
+    {
+        return $this->actingAs($this->traveller, 'api')->postJson('/api/v2/landingpage', array_filter([
+            'site_id'  => $town?->id,
+            'datetime' => '2026-12-12 ' . $at,
+        ]));
+    }
+
+    private function routes(?Site $town, string $at = '08:00:00'): array
+    {
+        return $this->assertApiSuccess($this->landing($town, $at))->json('data.routes');
+    }
+
+    public function test_the_next_buses_leave_in_departure_order_with_where_they_go(): void
+    {
+        $this->route('Malvan To Devgad Via Are Fata', [[$this->malvanStand, '09:30:00', 0], [$this->devgad, '12:35:00', 98.3]], '12:35:00');
+        $this->route('Malvan To Kudal', [[$this->malvan, '08:15:00', 0], [$this->site('Kudal'), '09:15:00', 30]], '09:15:00');
+        // Already gone at 08:00.
+        $this->route('Malvan To Achra', [[$this->malvan, '07:00:00', 0], [$this->site('Achra'), '08:00:00', 20]], '08:00:00');
+
+        $routes = $this->routes($this->malvan);
+
+        $this->assertSame(['08:15', '09:30'], array_column(array_column(array_slice($routes, 0, 2), 'departure'), 'time'));
+
+        $devgad = $routes[1];
+        $this->assertSame('Malvan To Devgad Via Are Fata', $devgad['name']);
+        $this->assertSame('Devgad', $devgad['destination_place']['name']);
+        $this->assertSame('Malvan', $devgad['departure']['from']['name']);
+        $this->assertSame('Are Fata', $devgad['departure']['via']);
+        $this->assertSame(185, $devgad['departure']['minutes']);
+        $this->assertEquals(98.3, $devgad['departure']['distance_km']);
+        $this->assertFalse($devgad['departure']['tomorrow']);
+        // Still the route the timetable screen opens: its stops come along.
+        $this->assertCount(2, $devgad['route_stops']);
+        $this->assertSame('Malvan Bus Stand', $devgad['source_place']['name']);
+    }
+
+    public function test_the_app_clock_decides_what_is_next_not_the_cache(): void
+    {
+        $this->route('Malvan To Devgad Morning', [[$this->malvan, '09:00:00', 0], [$this->devgad, '12:00:00', 98]], '12:00:00');
+        $this->route('Malvan To Devgad Evening', [[$this->malvan, '18:00:00', 0], [$this->devgad, '21:00:00', 98]], '21:00:00');
+
+        $this->assertSame('09:00', $this->routes($this->malvan, '08:00:00')[0]['departure']['time']);
+        // The same traveller a minute later is served the cached landing page;
+        // its buses still follow the time sent.
+        $this->assertSame('18:00', $this->routes($this->malvan, '12:30:00')[0]['departure']['time']);
+    }
+
+    public function test_a_bus_that_ends_here_is_not_leaving_and_a_route_counts_once(): void
+    {
+        // Arrives in Malvan and stops: not a departure.
+        $this->route('Devgad To Malvan', [[$this->devgad, '08:30:00', 0], [$this->malvanStand, '11:30:00', 98]], '11:30:00');
+        // Calls at two of Malvan's stops: listed once, at the first.
+        $this->route('Malvan Town Loop To Devgad', [
+            [$this->malvan, '10:00:00', 0], [$this->malvanStand, '10:10:00', 2], [$this->devgad, '13:00:00', 100],
+        ], '13:00:00');
+
+        $routes = $this->routes($this->malvan);
+
+        $this->assertSame(['Malvan Town Loop To Devgad'], array_column($routes, 'name'));
+        $this->assertSame('10:00', $routes[0]['departure']['time']);
+    }
+
+    public function test_a_route_with_no_times_recorded_is_not_listed(): void
+    {
+        $this->route('Malvan To Devgad Untimed', [[$this->malvan, '00:00:00', 0], [$this->devgad, '00:00:00', 98]], '00:00:00');
+
+        $this->assertSame([], $this->routes($this->malvan));
+    }
+
+    public function test_stops_named_after_the_town_and_its_other_spellings_count(): void
+    {
+        $kudal = $this->taluka('Kudal');
+        $depot = $this->site('Kudal St Depot', null, 'Stop');
+        $wadi  = $this->site('Kudalwadi', null, 'Stop');
+        $this->route('Kudal Depot To Devgad', [[$depot, '09:00:00', 0], [$this->devgad, '11:00:00', 60]], '11:00:00');
+        $this->route('Kudalwadi To Devgad', [[$wadi, '08:30:00', 0], [$this->devgad, '10:30:00', 55]], '10:30:00');
+
+        $vengurla = $this->taluka('Vengurla');
+        $stand    = $this->site('Vengurle', null, 'Stop');
+        $this->route('Vengurle To Devgad', [[$stand, '09:45:00', 0], [$this->devgad, '12:45:00', 90]], '12:45:00');
+
+        // A hop to another of Kudal's own stops is not leaving Kudal.
+        $this->route('Kudal Titha To Kudal St Depot', [[$this->site('Kudal Titha', null, 'Stop'), '08:45:00', 0], [$depot, '08:55:00', 3]], '08:55:00');
+
+        // Kudalwadi is another village, not Kudal.
+        $today = fn (array $routes) => array_values(array_filter($routes, fn ($r) => !$r['departure']['tomorrow']));
+        $this->assertSame(['09:00'], array_column(array_column($today($this->routes($kudal)), 'departure'), 'time'));
+        $this->assertSame('09:45', $this->routes($vengurla)[0]['departure']['time']);
+    }
+
+    public function test_when_the_day_is_over_tomorrows_first_buses_fill_the_list(): void
+    {
+        $this->route('Malvan To Devgad Early', [[$this->malvan, '05:45:00', 0], [$this->devgad, '08:50:00', 98]], '08:50:00');
+        $this->route('Malvan To Devgad Late', [[$this->malvan, '21:00:00', 0], [$this->devgad, '00:05:00', 98]], '00:05:00');
+
+        $departures = array_column($this->routes($this->malvan, '20:00:00'), 'departure');
+
+        $this->assertSame(['21:00', '05:45'], array_column($departures, 'time'));
+        $this->assertSame([false, true], array_column($departures, 'tomorrow'));
+        // Past midnight: 21:00 to 00:05 is 3 h 5 min, not negative.
+        $this->assertSame(185, $departures[0]['minutes']);
+    }
+
+    public function test_the_ride_ends_when_the_last_stop_says_not_the_routes_end_time(): void
+    {
+        // An overnight bus whose route row says 15:45 but whose last stop is 05:50.
+        $route = $this->route('Malvan To Pune', [[$this->malvan, '17:30:00', 0], [$this->site('Pune'), '00:00:00', 420]], '15:45:00');
+        RouteStops::where('route_id', $route->id)->where('serial_no', 2)->update(['arr_time' => '05:50:00']);
+
+        $this->assertSame(740, $this->routes($this->malvan, '17:00:00')[0]['departure']['minutes']);
+    }
+
+    public function test_with_no_town_picked_the_next_buses_from_any_taluka_say_where_they_leave(): void
+    {
+        $kudal = $this->taluka('Kudal');
+        $this->route('Kudal To Malvan', [[$kudal, '08:20:00', 0], [$this->malvan, '09:20:00', 30]], '09:20:00');
+        $this->route('Malvan To Devgad', [[$this->malvan, '08:10:00', 0], [$this->devgad, '11:10:00', 98]], '11:10:00');
+        // Passes Kudal at 08:40 and Malvan at 09:40: one bus, leaving Kudal.
+        $this->route('Kudal To Devgad Via Malvan', [
+            [$kudal, '08:40:00', 0], [$this->malvan, '09:40:00', 30], [$this->devgad, '12:40:00', 128],
+        ], '12:40:00');
+
+        $routes = $this->routes(null);
+
+        $this->assertSame(['Malvan To Devgad', 'Kudal To Malvan', 'Kudal To Devgad Via Malvan'], array_column($routes, 'name'));
+        $this->assertSame(['Malvan', 'Kudal', 'Kudal'], array_map(fn ($r) => $r['departure']['from']['name'], $routes));
+    }
+
+    public function test_without_a_time_the_landing_page_keeps_its_latest_routes(): void
+    {
+        $this->route('Malvan To Devgad Untimed', [[$this->malvan, '00:00:00', 0], [$this->devgad, '00:00:00', 98]], '00:00:00');
+
+        $routes = $this->assertApiSuccess(
+            $this->actingAs($this->traveller, 'api')->postJson('/api/v2/landingpage')
+        )->json('data.routes');
+
+        $this->assertSame(['Malvan To Devgad Untimed'], array_column($routes, 'name'));
+        $this->assertArrayNotHasKey('departure', $routes[0]);
+    }
+
+    public function test_a_malformed_time_is_refused(): void
+    {
+        $response = $this->actingAs($this->traveller, 'api')
+            ->postJson('/api/v2/landingpage', ['datetime' => '10:00']);
+
+        $this->assertFalse($response->json('success'));
+    }
+}
