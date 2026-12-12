@@ -557,7 +557,14 @@ class AuthController extends BaseController
         // The wallet total, as `wallets_sum_amount`. loadSum marks it as already in sync;
         // assigning the property instead left it dirty on the authenticated user, so a
         // later save of that same instance (updateProfile) tried to write it as a column.
-        $user->loadSum('wallets', 'amount');
+        //
+        // Coins only. AI trip credits are booked on the same `wallets` ledger
+        // (CreditLedger, bonus type `trip_credit`) and are not points: summing every
+        // row added a traveller's free plans to their "Wallet Points".
+        $user->loadSum(['wallets' => fn ($q) => $q->whereNotIn(
+            'bonus_id',
+            fn ($types) => $types->select('id')->from('bonus_types')->where('code', 'trip_credit')
+        )], 'amount');
 
         return $this->sendResponse($user, 'User Fetched..!');
     }

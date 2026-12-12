@@ -59,6 +59,7 @@ use App\Http\Controllers\User\V2\{
     SubscriptionController,
     VendorController,
     BannerController,
+    CommunityController,
 };
 
 /*
@@ -498,6 +499,19 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     // The controller guards it instead — web source header + zero existing sites.
     Route::post('vendorOnboard', [VendorOnboardController::class, 'store'])
         ->middleware('throttle:writes');
+
+    // ── Share your place (community-added public places) ────────────
+    // Any signed-in traveller adds a public place they are standing at, or
+    // confirms one someone else added; guests are refused in the requests
+    // (sign_in_required). Nothing is paid until an admin approves. See
+    // App\Services\Community.
+    Route::post('community/options', [CommunityController::class, 'options']);
+    Route::post('community/nearby', [CommunityController::class, 'nearby']);
+    Route::post('community/submit', [CommunityController::class, 'submit'])
+        ->middleware('throttle:uploads');
+    Route::post('community/confirm', [CommunityController::class, 'confirm'])
+        ->middleware('throttle:writes');
+    Route::post('community/mine', [CommunityController::class, 'mine']);
 });
 
 use Illuminate\Support\Facades\Mail;

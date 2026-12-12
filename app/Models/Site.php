@@ -117,6 +117,24 @@ class Site extends Model
     }
 
     /**
+     * Never serialise a shared place's `meta_data.community`: it names the users
+     * who added and confirmed it, with where each of them stood and when, and
+     * every site payload (getSite, the site lists, a town's places) would hand
+     * that to any signed-in user. Admins see what they need of it through
+     * CommunityReview::describe; the rest of meta_data is sent as before.
+     */
+    public function attributesToArray()
+    {
+        $attributes = parent::attributesToArray();
+
+        if (array_key_exists('meta_data', $attributes)) {
+            $attributes['meta_data'] = \App\Services\Community\CommunityMeta::scrub($attributes['meta_data']);
+        }
+
+        return $attributes;
+    }
+
+    /**
      * Sites owned by a given user — a vendor's business outlets.
      */
     public function scopeOwnedBy($query, $userId)

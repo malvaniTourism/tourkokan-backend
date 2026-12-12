@@ -225,6 +225,8 @@ Route::group(['middleware' => ['auth:api', 'premiddleware', 'admin', 'throttle:a
     Route::post('allSubmissions', [SiteController::class, 'allSubmissions']);
     Route::post('approveSite', [SiteController::class, 'approveSite']);
     Route::post('rejectSite', [SiteController::class, 'rejectSite']);
+    // A shared (community) place that duplicates another: see CommunityReview::merge.
+    Route::post('mergeSite', [SiteController::class, 'mergeSite']);
 
     // ── Business Verification Review (M3) ─────────────────────────────────────
     Route::post('pendingVerifications', [SiteController::class, 'pendingVerifications']);

@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Rules\Town;
 use App\Support\NameSearch;
 use App\Services\SiteService;
+use App\Services\Community\CommunityMeta;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -380,6 +381,8 @@ class SiteController extends BaseController
 
         // verification fields are server-controlled — never mass-assigned from the client
         $input = $request->except(['categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
+        // Nor a shared place's community block: it names whom approval pays.
+        $input['meta_data']         = CommunityMeta::scrub($input['meta_data'] ?? null);
         $input['user_id']           = $userId;
         $input['status']            = false;
         $input['submission_status'] = 'pending';
@@ -546,9 +549,15 @@ class SiteController extends BaseController
             return $this->sendError('Submission not found or cannot be edited.', '', 404);
         }
 
-        // verification fields are server-controlled — never mass-assigned from the client
-        $input          = $request->except(['id', 'categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
+        // verification fields are server-controlled — never mass-assigned from the client.
+        // Nor the owner: a business with none would pass for a shared place.
+        $input          = $request->except(['id', 'user_id', 'categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
         $previousStatus = $site->submission_status;
+
+        // Nor a shared place's community block: it names whom approval pays.
+        if (array_key_exists('meta_data', $input)) {
+            $input['meta_data'] = CommunityMeta::scrub($input['meta_data']);
+        }
 
         if (in_array($previousStatus, ['rejected', 'approved'])) {
             $input['submission_status'] = 'pending';

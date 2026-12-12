@@ -2,8 +2,11 @@
 
 namespace App\Http\Controllers\Admin\V2;
 
+use App\Http\Requests\Community\MergeSiteRequest;
 use App\Models\Site;
 use App\Rules\ImageGuideline;
+use App\Services\Community\CommunityMeta;
+use App\Services\Community\CommunityReview;
 use App\Services\VendorNotifier;
 use App\Support\NameSearch;
 use Illuminate\Http\Request;
@@ -332,6 +335,10 @@ class SiteController extends BaseController
             ->latest()
             ->paginateSafe();
 
+        // Places shared by travellers carry who added and confirmed them, their
+        // photos and what is nearby, for the review card.
+        app(CommunityReview::class)->describe($sites->getCollection());
+
         return $this->sendResponse($sites, 'Pending site submissions fetched.');
     }
 
@@ -351,10 +358,11 @@ class SiteController extends BaseController
             $query->where('name', 'like', '%' . $request->search . '%');
         }
 
-        return $this->sendResponse(
-            $query->paginateSafe(),
-            'Submissions fetched.'
-        );
+        $sites = $query->paginateSafe();
+
+        app(CommunityReview::class)->describe($sites->getCollection());
+
+        return $this->sendResponse($sites, 'Submissions fetched.');
     }
 
     /**
@@ -372,6 +380,28 @@ class SiteController extends BaseController
         }
 
         $site = Site::find($request->id);
+
+        // A place a traveller shared is nobody's business: no primary flag, no
+        // vendor message — its contributor and confirmers are paid instead.
+        if (CommunityMeta::isCommunity($site)) {
+            $result = app(CommunityReview::class)->approve($site);
+
+            // A duplicate merged into another place: its people are paid
+            // when that place is approved, not here as well.
+            if (!$result['ok']) {
+                return $this->sendError(
+                    'This place was merged into another as a duplicate. Approve the place it was merged into instead.',
+                    ['reason' => $result['reason']],
+                    422
+                );
+            }
+
+            return $this->sendResponse(
+                $result['site'],
+                'Place approved and is now live. Its contributors have been rewarded.'
+            );
+        }
+
         $site->update([
             'submission_status' => 'approved',
             'status'            => true,
@@ -406,6 +436,15 @@ class SiteController extends BaseController
         }
 
         $site = Site::find($request->id);
+
+        // A shared place: nobody is paid, and the person who shared it is told why.
+        if (CommunityMeta::isCommunity($site)) {
+            return $this->sendResponse(
+                app(CommunityReview::class)->reject($site, $request->rejection_reason),
+                'Place rejected. The person who shared it has been told why.'
+            );
+        }
+
         $site->update([
             'submission_status' => 'rejected',
             'status'            => false,
@@ -415,6 +454,36 @@ class SiteController extends BaseController
         app(VendorNotifier::class)->siteRejected($site, $request->rejection_reason);
 
         return $this->sendResponse($site, 'Site rejected. User has been notified of the reason.');
+    }
+
+    /**
+     * Fold a shared place into the place it duplicates.
+     * POST /admin/v2/mergeSite  {site_id, into_site_id}
+     *
+     * `site_id` must be a community place waiting for review; `into_site_id`
+     * any other place that is not rejected. See CommunityReview::merge.
+     */
+    public function mergeSite(MergeSiteRequest $request)
+    {
+        $result = app(CommunityReview::class)->merge(
+            $request->integer('site_id'),
+            $request->integer('into_site_id')
+        );
+
+        if (!$result['ok']) {
+            return $this->sendError(
+                $result['reason'] === 'not_pending_community'
+                    ? 'Only a shared place that is waiting for review can be merged.'
+                    : 'Choose another place to merge into — not this one, and not a rejected one.',
+                ['reason' => $result['reason']],
+                422
+            );
+        }
+
+        return $this->sendResponse(
+            ['site' => $result['site']->fresh(), 'into' => $result['into']->fresh()],
+            'Merged. The person who shared it has been told.'
+        );
     }
 
     /**
