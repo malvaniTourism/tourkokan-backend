@@ -45,6 +45,9 @@ class DayRoute
 
     private const CACHE_DAYS = 30;
 
+    /** Further than this from a stop, the traveller is not on the trip yet. */
+    public const NAV_MAX_KM = 150;
+
     /**
      * The road route for one day of a saved plan, or null when there is none
      * to give (fewer than two places on the map, no key, Google failed).
@@ -88,6 +91,51 @@ class DayRoute
         $trip->timestamps = false;
         $trip->save();
         $trip->timestamps = true;
+
+        return $road;
+    }
+
+    /**
+     * The road from where the traveller is now to one place in their plan,
+     * for in-app navigation. Null when there is nothing to draw along the
+     * roads: no key, Google failed, the place is not in this trip or has no
+     * position, or the traveller is further than NAV_MAX_KM from it (they
+     * are not on this trip's roads yet, and Google would be asked for a
+     * route across the state).
+     *
+     * The position is rounded to about 100 m before it is asked about, so a
+     * traveller standing still — or the app asking again — is answered from
+     * the cache instead of a new request.
+     *
+     * @return array<string,mixed>|null
+     */
+    public function toPlace(SavedTrip $trip, float $lat, float $lng, int $siteId): ?array
+    {
+        $target = null;
+        foreach ((array) ($trip->itinerary['days'] ?? []) as $day) {
+            foreach ($this->points((array) ($day['stops'] ?? [])) as $point) {
+                if ($point['site_id'] === $siteId) {
+                    $target = $point;
+                    break 2;
+                }
+            }
+        }
+
+        if ($target === null || $this->km($lat, $lng, $target['lat'], $target['lng']) > self::NAV_MAX_KM) {
+            return null;
+        }
+
+        $points = [
+            ['site_id' => 0, 'lat' => round($lat, 3), 'lng' => round($lng, 3)],
+            $target,
+        ];
+        $key = 'nav:' . $this->keyFor($points);
+
+        $road = Cache::get("trip-road:{$key}") ?? $this->ask($points, $key);
+
+        if ($road !== null) {
+            Cache::put("trip-road:{$key}", $road, now()->addDay());
+        }
 
         return $road;
     }
@@ -224,6 +272,15 @@ class DayRoute
         Cache::increment($counter);
 
         return true;
+    }
+
+    private function km(float $lat1, float $lng1, float $lat2, float $lng2): float
+    {
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a    = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+
+        return 6371 * 2 * asin(min(1, sqrt($a)));
     }
 
     /** Google sends durations as "1234s". */
