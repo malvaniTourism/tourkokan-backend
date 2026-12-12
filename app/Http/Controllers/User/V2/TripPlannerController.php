@@ -6,6 +6,7 @@ use App\Http\Controllers\BaseController;
 use App\Http\Middleware\VerifiedEmailMiddleware;
 use App\Http\Requests\Trip\BrowsePlacesRequest;
 use App\Http\Requests\Trip\DayRouteRequest;
+use App\Http\Requests\Trip\NavRouteRequest;
 use App\Http\Requests\Trip\PlanFromCartRequest;
 use App\Http\Requests\Trip\PlanTripRequest;
 use App\Http\Requests\Trip\QuoteTripRequest;
@@ -573,6 +574,33 @@ class TripPlannerController extends BaseController
             'day'     => $day,
             'road'    => $this->dayRoute->forDay($trip, $day),
         ], 'Day route.');
+    }
+
+    /**
+     * The road from where the traveller is to the next place in their plan,
+     * for navigating inside the app. `road` is null when there is none to
+     * draw (see DayRoute::toPlace) and the app draws a straight line.
+     */
+    public function navRoute(NavRouteRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        return $this->sendResponse([
+            'trip_id' => (int) $trip->id,
+            'site_id' => $request->integer('site_id'),
+            'road'    => $this->dayRoute->toPlace(
+                $trip,
+                (float) $request->input('latitude'),
+                (float) $request->input('longitude'),
+                $request->integer('site_id'),
+            ),
+        ], 'Route to the next stop.');
     }
 
     /** Copy for a refused edit. The app says these in the reader's language. */

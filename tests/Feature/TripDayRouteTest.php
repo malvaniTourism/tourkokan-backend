@@ -253,4 +253,66 @@ class TripDayRouteTest extends ApiTestCase
         $this->assertApiFailure($this->route(null));
         Http::assertNothingSent();
     }
+
+    // ── Navigating to the next stop ──────────────────────────────────────────
+
+    private function nav(int $siteId, float $lat, float $lng, ?User $as = null, ?int $tripId = null)
+    {
+        return $this->actingAs($as ?? $this->traveller, 'api')->postJson('/api/v2/trip/navRoute', [
+            'trip_id'   => $tripId ?? $this->trip->id,
+            'site_id'   => $siteId,
+            'latitude'  => $lat,
+            'longitude' => $lng,
+        ]);
+    }
+
+    public function test_navigating_gives_the_road_from_where_you_are_to_the_next_stop(): void
+    {
+        $this->google();
+
+        $road = $this->assertApiSuccess($this->nav($this->beach->id, 16.04001, 73.45001))->json('data.road');
+
+        $this->assertSame('_p~iF~ps|U_ulLnnqC_mqNvxq`@', $road['polyline']);
+        Http::assertSent(function (Request $request) {
+            $body = $request->data();
+
+            // The position is rounded to ~100 m; the place is the one asked for.
+            return $body['origin']['location']['latLng'] == ['latitude' => 16.04, 'longitude' => 73.45]
+                && $body['destination']['location']['latLng'] == ['latitude' => 16.056, 'longitude' => 73.47]
+                && $body['intermediates'] === [];
+        });
+
+        // A few metres on, the same answer comes from the cache.
+        $this->nav($this->beach->id, 16.04012, 73.45018);
+        Http::assertSentCount(1);
+    }
+
+    public function test_navigating_only_to_a_place_in_your_own_trip_and_not_from_afar(): void
+    {
+        Http::fake();
+        $elsewhere = $this->place('Somewhere Else', 16.1, 73.5, $this->town('Kudal'));
+
+        // Not in this trip: no road, and Google is not asked.
+        $this->assertNull($this->assertApiSuccess($this->nav($elsewhere->id, 16.04, 73.45))->json('data.road'));
+        // A place with no position.
+        $this->assertNull($this->assertApiSuccess($this->nav($this->nowhere->id, 16.04, 73.45))->json('data.road'));
+        // From Pune, ~300 km away.
+        $this->assertNull($this->assertApiSuccess($this->nav($this->beach->id, 18.52, 73.85))->json('data.road'));
+        // Someone else's trip.
+        $stranger = $this->userWithRole('user');
+        $this->assertSame('trip_not_found', $this->assertApiFailure($this->nav($this->beach->id, 16.04, 73.45, $stranger))->json('data.reason'));
+        // Malformed position: refused in the trip endpoints' own envelope.
+        $this->assertApiFailure($this->nav($this->beach->id, 123.0, 73.45));
+
+        Http::assertNothingSent();
+    }
+
+    public function test_navigating_without_a_key_draws_a_straight_line(): void
+    {
+        config(['services.google_routes.key' => null]);
+        Http::fake();
+
+        $this->assertNull($this->assertApiSuccess($this->nav($this->beach->id, 16.04, 73.45))->json('data.road'));
+        Http::assertNothingSent();
+    }
 }
