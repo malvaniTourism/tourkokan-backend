@@ -26,7 +26,8 @@ class CandidateFetcher
     /**
      * Places near a base point that match the traveller's interests.
      *
-     * @param  array<int,string>  $categoryCodes  category codes; empty = any
+     * @param  array<int,string>  $categoryCodes  category codes; empty = every
+     *                                            interest (see orInterests)
      * @param  array<int,int>     $excludeIds     ids already in the cart
      * @param  bool               $listedStaysFirst  rank places with a live
      *                                              stay listing above the rest
@@ -41,6 +42,7 @@ class CandidateFetcher
         bool $listedStaysFirst = false
     ): Collection {
         $limit ??= (int) AiConfig::get('candidate_limit', 60);
+        $categoryCodes = $this->orInterests($categoryCodes);
 
         return $this->baseQuery()
             ->when($categoryCodes !== [], fn ($q) => $q->whereHas(
@@ -71,6 +73,33 @@ class CandidateFetcher
     }
 
     /**
+     * The codes to search when the traveller named none: every kind of place
+     * the form offers as an interest (`interestOptions()`).
+     *
+     * "No interests" used to mean "any category", and the heaviest categories
+     * near a town are not places to visit — the grampanchayat office, the
+     * school, the village row itself, all sitting on the taluka centre. So
+     * the step-2 picker for Malvan opened on the Grampanchayat office, and a
+     * plan could send someone to it. Codes the traveller did choose are used
+     * exactly as given.
+     *
+     * Only when no interest is configured at all does this fall back to any
+     * category: an empty planner helps nobody.
+     *
+     * Not memoised: the controllers holding this fetcher can outlive a
+     * request under Octane, and an admin's change to the interest parents
+     * must not wait for a worker restart. aroundMany() resolves it once per
+     * search.
+     *
+     * @param  array<int,string>  $codes
+     * @return array<int,string>
+     */
+    private function orInterests(array $codes): array
+    {
+        return $codes !== [] ? $codes : array_column($this->interestOptions(), 'code');
+    }
+
+    /**
      * "This site has a live stay listing", as SQL — Product::live() for one
      * site: approved, not deleted, inside its availability window. The site
      * itself is already held to approved and on by the destination rule.
@@ -98,7 +127,7 @@ class CandidateFetcher
      * out everything near the second town.
      *
      * @param  Collection<int,Site>  $anchors
-     * @param  array<int,string>     $categoryCodes
+     * @param  array<int,string>     $categoryCodes  empty = every interest
      * @param  array<int,int>        $excludeIds
      * @param  int|null              $limit  overrides the model's candidate
      *                                       budget. Browsing is not bounded by
@@ -120,6 +149,9 @@ class CandidateFetcher
         if ($anchors->isEmpty()) {
             return collect();
         }
+
+        // Resolved once here rather than once per town in nearby().
+        $categoryCodes = $this->orInterests($categoryCodes);
 
         // An even share each, so a three-town trip does not arrive as one town
         // with two footnotes.

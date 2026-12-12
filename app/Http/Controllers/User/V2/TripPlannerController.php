@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Http\Controllers\BaseController;
+use App\Http\Middleware\VerifiedEmailMiddleware;
 use App\Http\Requests\Trip\BrowsePlacesRequest;
 use App\Http\Requests\Trip\DayRouteRequest;
 use App\Http\Requests\Trip\PlanFromCartRequest;
@@ -12,6 +13,7 @@ use App\Http\Requests\Trip\UpdatePlanRequest;
 use App\Models\AiConfig;
 use App\Models\SavedTrip;
 use App\Models\Site;
+use App\Models\User;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
 use App\Services\Trip\DayRoute;
@@ -73,14 +75,12 @@ class TripPlannerController extends BaseController
     public function places(BrowsePlacesRequest $request)
     {
         $townIds = array_map('intval', (array) $request->input('town_site_ids', []));
-        $adding  = false;
 
         // Adding a place to a plan that has been made: the places around that
         // trip's own towns, which the app does not hold for a saved trip.
         if ($townIds === [] && $request->filled('trip_id')) {
             $trip    = SavedTrip::where('user_id', auth()->id())->find($request->integer('trip_id'));
             $townIds = $trip ? $this->editor->townIdsFor($trip) : [];
-            $adding  = true;
         }
 
         $towns = $this->candidates->townsByIds($townIds);
@@ -93,14 +93,10 @@ class TripPlannerController extends BaseController
             );
         }
 
-        $codes  = array_values(array_filter((array) $request->input('category_codes', [])));
-
-        // With no interests named, everything worth visiting — the kinds of
-        // place the form offers as interests — rather than every row near the
+        // With no interests named, CandidateFetcher reads that as every kind
+        // of place the form offers as an interest — not every row near the
         // town, which opened on a page of grampanchayat offices.
-        if ($codes === [] && $adding) {
-            $codes = array_column($this->candidates->interestOptions(), 'code');
-        }
+        $codes  = array_values(array_filter((array) $request->input('category_codes', [])));
         $radius = (float) ($request->input('radius_km') ?: AiConfig::get('default_radius_km', 40));
 
         // Not bounded by the model's candidate budget: browsing is not a
@@ -178,11 +174,10 @@ class TripPlannerController extends BaseController
                 // a stronger reason than the types are — see childAgeBands().
                 'ages'     => $this->childAgeBands(),
             ],
-            // available(), not balance(): the signup grant is made lazily on
-            // the first generation, so a verified account that has never
-            // planned reads 0 here and is then handed three the moment they
-            // press the button.
-            'credits'   => $this->credits->available($user),
+            'credits'   => $this->creditsFor($user),
+            // True for an account the generate endpoints will refuse — a
+            // guest — so the form can ask them to sign in up front.
+            'needs_account' => VerifiedEmailMiddleware::refuses($user),
 
             // How they get here. `own_vehicle` carries no points because
             // someone driving arrives at the first stop, not at a station.
@@ -242,7 +237,7 @@ class TripPlannerController extends BaseController
             // onward bus and the hour day one can really start.
             'arrival'    => $quote['arrival'],
             'cost'       => 1,
-            'credits'    => $this->credits->balance(auth()->user()),
+            'credits'    => $this->creditsFor(auth()->user()),
         ], $quote['ok'] ? 'Ready to plan.' : $this->message($quote['reason']));
     }
 
@@ -270,7 +265,7 @@ class TripPlannerController extends BaseController
                 $this->message($result['reason']),
                 [
                     'reason'  => $result['reason'],
-                    'credits' => $this->credits->balance($user),
+                    'credits' => $this->creditsFor($user),
                 ],
                 200
             );
@@ -279,7 +274,7 @@ class TripPlannerController extends BaseController
         return $this->sendResponse([
             'trip_id'   => $result['trip_id'],
             'itinerary' => $result['itinerary'],
-            'credits'   => $this->credits->balance($user),
+            'credits'   => $this->creditsFor($user),
         ], 'Your trip is ready.');
     }
 
@@ -312,7 +307,7 @@ class TripPlannerController extends BaseController
                 $this->message($result['reason']),
                 [
                     'reason'  => $result['reason'],
-                    'credits' => $this->credits->balance($user),
+                    'credits' => $this->creditsFor($user),
                 ],
                 200
             );
@@ -321,7 +316,7 @@ class TripPlannerController extends BaseController
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
             'itinerary' => $result['itinerary'],
-            'credits'   => $this->credits->balance($user),
+            'credits'   => $this->creditsFor($user),
         ], 'Your trip is ready.');
     }
 
@@ -419,6 +414,22 @@ class TripPlannerController extends BaseController
         return $bands;
     }
 
+    /**
+     * The plan count a traveller is shown. Every `credits` this controller
+     * sends goes through here, so no screen can drift back to the raw sum.
+     *
+     * available(), never balance(): the signup grant is made lazily on the
+     * first generation, so balance() reads 0 for a guest and for a verified
+     * account that has never planned, while the review screen (cart,
+     * questionSet) says 3. My Trips said "0 left" beside a review screen that
+     * said "3 left". After a generation the grant exists and the two agree,
+     * so this costs nothing and grants nothing.
+     */
+    private function creditsFor(User $user): int
+    {
+        return $this->credits->available($user);
+    }
+
     /** Copy the app shows for each refusal. */
     private function message(?string $reason): string
     {
@@ -478,7 +489,7 @@ class TripPlannerController extends BaseController
 
         return $this->sendResponse([
             'trips'   => $trips->map(fn (SavedTrip $t) => $this->tripRow($t, $sites))->values(),
-            'credits' => $this->credits->balance(auth()->user()),
+            'credits' => $this->creditsFor(auth()->user()),
         ], 'Saved trips.');
     }
 
@@ -503,7 +514,7 @@ class TripPlannerController extends BaseController
             // fresh: trips saved before the app drew stops as site cards have
             // none of them, and a stored rating would only go stale.
             'itinerary' => $this->assembler->withPlaceFacts((array) $trip->itinerary),
-            'credits'   => $this->credits->balance(auth()->user()),
+            'credits'   => $this->creditsFor(auth()->user()),
         ], 'Saved trip.');
     }
 
@@ -533,7 +544,7 @@ class TripPlannerController extends BaseController
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
             'itinerary' => $this->assembler->withPlaceFacts($result['itinerary']),
-            'credits'   => $this->credits->balance(auth()->user()),
+            'credits'   => $this->creditsFor(auth()->user()),
         ], 'Your changes are saved.');
     }
 

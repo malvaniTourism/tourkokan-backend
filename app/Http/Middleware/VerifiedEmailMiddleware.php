@@ -2,6 +2,7 @@
 
 namespace App\Http\Middleware;
 
+use App\Models\User;
 use Closure;
 use Illuminate\Http\Request;
 
@@ -36,7 +37,7 @@ class VerifiedEmailMiddleware
             ], 401);
         }
 
-        if ($user->email_verified_at === null) {
+        if (self::refuses($user)) {
             // HTTP 200 with the envelope, like every other logical refusal in
             // this API. The app maps `verification_required` to the
             // save-your-trip screen, which keeps the cart the guest built.
@@ -48,5 +49,19 @@ class VerifiedEmailMiddleware
         }
 
         return $next($request);
+    }
+
+    /**
+     * Whether this account would be turned away from generation.
+     *
+     * The one statement of the rule. `handle()` refuses on it, and the cart
+     * and the plan form send it as `needs_account`, so the app can say "sign
+     * in to get your plan" before the traveller has walked through every step
+     * rather than after they press the button. Two copies of the condition
+     * would drift, and the screen would promise a plan the gate then refuses.
+     */
+    public static function refuses(User $user): bool
+    {
+        return $user->email_verified_at === null;
     }
 }

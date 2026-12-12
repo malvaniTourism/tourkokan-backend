@@ -382,8 +382,9 @@ class TripPlanner
             return null;
         }
 
-        // No accommodation codes at all. Searching with none would mean "any
-        // category", and every temple would be offered as a bed.
+        // No accommodation codes at all. Searching with none would mean every
+        // interest (see CandidateFetcher::orInterests), and every temple would
+        // be offered as a bed.
         if ($codes === []) {
             return collect();
         }
