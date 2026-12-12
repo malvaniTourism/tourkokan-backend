@@ -24,8 +24,11 @@ use Illuminate\Support\Facades\DB;
  * or at another of the town's stops, is not leaving it, so neither counts. A
  * stop with no time recorded (00:00:00) has nothing to show, so it is skipped.
  * When fewer than `$limit` are left that day, the next day's first buses fill
- * the list, marked `tomorrow`. With no town picked, the next buses from any
- * taluka town, each saying which town it leaves.
+ * the list, marked `tomorrow`, so it is never empty while any bus has a time.
+ *
+ * With no town picked (all of Sindhudurg) there is no site filter, as the
+ * landing page always had: every route, by the time it starts, each saying
+ * where it starts.
  *
  * Operating days are not checked: most routes do not record them (see
  * SyncRoutes), and leaving a daily bus out would be worse than listing one
@@ -45,11 +48,11 @@ class NextDepartures
      *
      * @param  Builder  $query  The landing page's route query: its columns and
      *                          relations, so a route opens on the timetable as before.
-     * @param  iterable<int, Site>  $towns  Every taluka town; used when no town is picked.
+     * @param  Site|null  $town  The picked town; null for all of Sindhudurg.
      */
-    public function routes(Builder $query, ?Site $town, iterable $towns, CarbonInterface $at, int $limit = 5): Collection
+    public function routes(Builder $query, ?Site $town, CarbonInterface $at, int $limit = 5): Collection
     {
-        $rows = $town ? $this->from($town, $at, $limit) : $this->fromAny($towns, $at, $limit);
+        $rows = $town ? $this->from($town, $at, $limit) : $this->fromAll($at, $limit);
 
         if ($rows->isEmpty()) {
             return collect();
@@ -117,34 +120,55 @@ class NextDepartures
             $limit
         );
 
-        $rows = $today->map(fn ($row) => $this->row($row, $town, false));
+        $rows = $today->map(fn ($row) => $this->row($row, $town->id, false));
 
         if ($rows->count() < $limit) {
             $tomorrow = $this->firstPerRoute(
                 $this->departures($stops)->whereNotIn('rs.route_id', $today->pluck('route_id')->all())->get(),
                 $limit - $rows->count()
             );
-            $rows = $rows->concat($tomorrow->map(fn ($row) => $this->row($row, $town, true)));
+            $rows = $rows->concat($tomorrow->map(fn ($row) => $this->row($row, $town->id, true)));
         }
 
         return $rows->values();
     }
 
     /**
-     * The next departures from any of the towns, earliest first; a route
-     * passing several leaves from the first.
+     * Every route, by the time it starts: what leaves next anywhere, with no
+     * town picked. The rest of the line is the whole route.
      *
-     * @param  iterable<int, Site>  $towns
      * @return Collection<int, array<string, mixed>>
      */
-    private function fromAny(iterable $towns, CarbonInterface $at, int $limit): Collection
+    private function fromAll(CarbonInterface $at, int $limit): Collection
     {
-        return collect($towns)
-            ->flatMap(fn (Site $town) => $this->from($town, $at, $limit))
-            ->sortBy([['tomorrow', 'asc'], ['time', 'asc']])
-            ->unique('route_id')
-            ->take($limit)
-            ->values();
+        $starts = fn () => DB::table('routes as r')
+            ->whereNotNull('r.start_time')
+            ->where('r.start_time', '<>', '00:00:00')
+            ->select(
+                'r.id as route_id',
+                'r.start_time as dept_time',
+                DB::raw('0 AS distance'),
+                'r.name',
+                'r.end_time',
+                'r.source_place_id',
+                DB::raw('(SELECT MAX(y.distance) FROM route_stops y WHERE y.route_id = r.id) AS route_km'),
+                DB::raw("(SELECT COALESCE(NULLIF(z.arr_time, '00:00:00'), z.dept_time) FROM route_stops z WHERE z.route_id = r.id ORDER BY z.serial_no DESC LIMIT 1) AS last_time")
+            )
+            ->orderBy('r.start_time')
+            ->orderBy('r.id');
+
+        $today = $starts()->where('r.start_time', '>=', $at->format('H:i:s'))->limit($limit)->get();
+        $rows  = $today->map(fn ($row) => $this->row($row, (int) $row->source_place_id, false));
+
+        if ($rows->count() < $limit) {
+            $tomorrow = $starts()
+                ->whereNotIn('r.id', $today->pluck('route_id')->all())
+                ->limit($limit - $rows->count())
+                ->get();
+            $rows = $rows->concat($tomorrow->map(fn ($row) => $this->row($row, (int) $row->source_place_id, true)));
+        }
+
+        return $rows->values();
     }
 
     /** Departures from the stops, earliest first, never from a route's last stop. */
@@ -179,7 +203,8 @@ class NextDepartures
         return $rows->unique('route_id')->take(max(0, $limit))->values();
     }
 
-    private function row(object $row, Site $town, bool $tomorrow): array
+    /** @param  int  $townId  Where the bus leaves: the town, or the route's start. */
+    private function row(object $row, int $townId, bool $tomorrow): array
     {
         $via = preg_match('/\bvia\s+(.+)$/i', (string) $row->name, $m) ? trim($m[1]) : null;
 
@@ -197,7 +222,7 @@ class NextDepartures
 
         return [
             'route_id'    => (int) $row->route_id,
-            'town_id'     => (int) $town->id,
+            'town_id'     => $townId,
             'time'        => substr($row->dept_time, 0, 5),
             'tomorrow'    => $tomorrow,
             'via'         => $via,

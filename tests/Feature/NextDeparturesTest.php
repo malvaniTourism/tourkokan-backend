@@ -193,20 +193,33 @@ class NextDeparturesTest extends ApiTestCase
         $this->assertSame(740, $this->routes($this->malvan, '17:00:00')[0]['departure']['minutes']);
     }
 
-    public function test_with_no_town_picked_the_next_buses_from_any_taluka_say_where_they_leave(): void
+    public function test_with_no_town_picked_every_route_is_listed_by_when_it_starts(): void
     {
-        $kudal = $this->taluka('Kudal');
-        $this->route('Kudal To Malvan', [[$kudal, '08:20:00', 0], [$this->malvan, '09:20:00', 30]], '09:20:00');
+        // No site filter: a route from outside the district counts too.
+        $this->route('Panjim To Pune', [[$this->site('Panjim'), '08:30:00', 0], [$this->site('Pune'), '20:30:00', 470]], '20:30:00');
         $this->route('Malvan To Devgad', [[$this->malvan, '08:10:00', 0], [$this->devgad, '11:10:00', 98]], '11:10:00');
-        // Passes Kudal at 08:40 and Malvan at 09:40: one bus, leaving Kudal.
-        $this->route('Kudal To Devgad Via Malvan', [
-            [$kudal, '08:40:00', 0], [$this->malvan, '09:40:00', 30], [$this->devgad, '12:40:00', 128],
-        ], '12:40:00');
+        $this->route('Kudal To Malvan', [[$this->site('Kudal'), '08:20:00', 0], [$this->malvan, '09:20:00', 30]], '09:20:00');
+        // Already started at 08:00, and one with no time: neither is next.
+        $this->route('Devgad To Malvan', [[$this->devgad, '07:30:00', 0], [$this->malvan, '10:30:00', 98]], '10:30:00');
+        $this->route('Malvan To Achra Untimed', [[$this->malvan, '00:00:00', 0], [$this->site('Achra'), '00:00:00', 20]], '00:00:00');
 
-        $routes = $this->routes(null);
+        $routes = array_values(array_filter($this->routes(null), fn ($r) => !$r['departure']['tomorrow']));
 
-        $this->assertSame(['Malvan To Devgad', 'Kudal To Malvan', 'Kudal To Devgad Via Malvan'], array_column($routes, 'name'));
-        $this->assertSame(['Malvan', 'Kudal', 'Kudal'], array_map(fn ($r) => $r['departure']['from']['name'], $routes));
+        $this->assertSame(['Malvan To Devgad', 'Kudal To Malvan', 'Panjim To Pune'], array_column($routes, 'name'));
+        $this->assertSame(['Malvan', 'Kudal', 'Panjim'], array_map(fn ($r) => $r['departure']['from']['name'], $routes));
+        $this->assertEquals(470, $routes[2]['departure']['distance_km']);
+        $this->assertSame(720, $routes[2]['departure']['minutes']);
+    }
+
+    public function test_with_no_town_picked_late_at_night_the_list_is_tomorrows_first_not_empty(): void
+    {
+        $this->route('Malvan To Devgad', [[$this->malvan, '06:10:00', 0], [$this->devgad, '09:10:00', 98]], '09:10:00');
+        $this->route('Kudal To Malvan', [[$this->site('Kudal'), '05:20:00', 0], [$this->malvan, '06:20:00', 30]], '06:20:00');
+
+        $departures = array_column($this->routes(null, '23:30:00'), 'departure');
+
+        $this->assertSame(['05:20', '06:10'], array_column($departures, 'time'));
+        $this->assertSame([true, true], array_column($departures, 'tomorrow'));
     }
 
     public function test_without_a_time_the_landing_page_keeps_its_latest_routes(): void
