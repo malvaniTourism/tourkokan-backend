@@ -81,4 +81,21 @@ return [
         'driver' => env('AI_DRIVER', 'fake'),
         'key'    => env('ANTHROPIC_API_KEY'),
     ],
+
+    /*
+     * Road routes for the trip map (Google Routes API, computeRoutes).
+     *
+     * Without a key the map still works: the app joins the stops with straight
+     * lines and hands navigation to Google Maps. With one, each day's road
+     * route is fetched once and stored on the plan. A server key, restricted
+     * to the Routes API (and to this server's IP), not the app's Android key.
+     *
+     * `monthly_cap` stops asking Google after that many requests in a calendar
+     * month, so a bug or a burst can never run up a bill: the map falls back
+     * to straight lines until the month turns.
+     */
+    'google_routes' => [
+        'key'         => env('GOOGLE_ROUTES_KEY'),
+        'monthly_cap' => (int) env('GOOGLE_ROUTES_MONTHLY_CAP', 9000),
+    ],
 ];

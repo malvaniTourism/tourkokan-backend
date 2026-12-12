@@ -435,6 +435,10 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     // reaches no model — and throttled as a write.
     Route::post('trip/updatePlan', [TripPlannerController::class, 'updatePlan'])
         ->middleware('throttle:writes');
+    // A day of a plan along the roads, for the trip map. Throttled as a
+    // write: a miss is a paid request to Google (see DayRoute).
+    Route::post('trip/dayRoute', [TripPlannerController::class, 'dayRoute'])
+        ->middleware('throttle:writes');
 
     Route::middleware(['vendor', 'throttle:writes'])->group(function () {
         Route::post('addSite', [SiteController::class, 'submitSite'])

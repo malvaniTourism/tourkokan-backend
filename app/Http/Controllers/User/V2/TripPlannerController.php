@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User\V2;
 
 use App\Http\Controllers\BaseController;
 use App\Http\Requests\Trip\BrowsePlacesRequest;
+use App\Http\Requests\Trip\DayRouteRequest;
 use App\Http\Requests\Trip\PlanFromCartRequest;
 use App\Http\Requests\Trip\PlanTripRequest;
 use App\Http\Requests\Trip\QuoteTripRequest;
@@ -13,6 +14,7 @@ use App\Models\SavedTrip;
 use App\Models\Site;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
+use App\Services\Trip\DayRoute;
 use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
@@ -54,6 +56,7 @@ class TripPlannerController extends BaseController
         private CandidateFetcher $candidates,
         private ItineraryAssembler $assembler,
         private TripEditor $editor,
+        private DayRoute $dayRoute,
     ) {
     }
 
@@ -532,6 +535,33 @@ class TripPlannerController extends BaseController
             'itinerary' => $this->assembler->withPlaceFacts($result['itinerary']),
             'credits'   => $this->credits->balance(auth()->user()),
         ], 'Your changes are saved.');
+    }
+
+    /**
+     * One day of a saved plan as a road route, for the trip map.
+     *
+     * `road` is null when there is nothing to draw along the roads — no
+     * routing key on this server, fewer than two places with a position, or
+     * Google did not answer — and the app then joins the stops with straight
+     * lines. Not an error: the map works either way. Free to the traveller.
+     */
+    public function dayRoute(DayRouteRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        $day = $request->integer('day');
+
+        return $this->sendResponse([
+            'trip_id' => (int) $trip->id,
+            'day'     => $day,
+            'road'    => $this->dayRoute->forDay($trip, $day),
+        ], 'Day route.');
     }
 
     /** Copy for a refused edit. The app says these in the reader's language. */
