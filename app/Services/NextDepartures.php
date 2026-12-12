@@ -1,0 +1,208 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Site;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * The next few buses leaving a town, for the landing page's `routes` (the home
+ * screen's "Next buses from"). The app sends its own date and time, so "next"
+ * is the traveller's clock, not the server's.
+ *
+ * A town's buses do not all leave from the town's own site. Some stops share
+ * its locality ("Malvan", "Malvan Bus Stand"); others are only named after it
+ * ("Kudal St Depot", "Kudal Old Bus Stand") with no locality, and Vengurla's
+ * stand is spelled "Vengurle". So the stops are the town's locality, plus every
+ * bus stop called the town's name or starting with it as a word, plus ALIASES.
+ *
+ * One row per route, at its first departure from any of those stops at or
+ * after the time asked, in departure order. A bus that ends its journey here,
+ * or at another of the town's stops, is not leaving it, so neither counts. A
+ * stop with no time recorded (00:00:00) has nothing to show, so it is skipped.
+ * When fewer than `$limit` are left that day, the next day's first buses fill
+ * the list, marked `tomorrow`. With no town picked, the next buses from any
+ * taluka town, each saying which town it leaves.
+ *
+ * Operating days are not checked: most routes do not record them (see
+ * SyncRoutes), and leaving a daily bus out would be worse than listing one
+ * that does not run on some days. The timetable screen says which days it can.
+ */
+class NextDepartures
+{
+    /** Stops a town's buses use under another spelling. */
+    public const ALIASES = [
+        'Vengurla' => ['Vengurle'],
+    ];
+
+    /**
+     * The routes leaving next, each with a `departure`: when (`time`, and
+     * `tomorrow`), from which town, `via`, the ride's `minutes` and
+     * `distance_km` from that stop to the end of the line.
+     *
+     * @param  Builder  $query  The landing page's route query: its columns and
+     *                          relations, so a route opens on the timetable as before.
+     * @param  iterable<int, Site>  $towns  Every taluka town; used when no town is picked.
+     */
+    public function routes(Builder $query, ?Site $town, iterable $towns, CarbonInterface $at, int $limit = 5): Collection
+    {
+        $rows = $town ? $this->from($town, $at, $limit) : $this->fromAny($towns, $at, $limit);
+
+        if ($rows->isEmpty()) {
+            return collect();
+        }
+
+        $routes = $query->whereIn('routes.id', $rows->pluck('route_id'))->get()->keyBy('id');
+        $towns  = Site::whereIn('id', $rows->pluck('town_id')->unique())
+            ->get(['id', 'name', 'mr_name'])
+            ->keyBy('id');
+
+        return $rows
+            ->filter(fn (array $row) => $routes->has($row['route_id']))
+            ->map(function (array $row) use ($routes, $towns) {
+                $route = $routes->get($row['route_id']);
+                $route->setAttribute('departure', [
+                    'time'        => $row['time'],
+                    'tomorrow'    => $row['tomorrow'],
+                    'from'        => $towns->get($row['town_id'])?->only(['id', 'name', 'mr_name']),
+                    'via'         => $row['via'],
+                    'minutes'     => $row['minutes'],
+                    'distance_km' => $row['distance_km'],
+                ]);
+
+                return $route;
+            })
+            ->values();
+    }
+
+    /**
+     * Every stop a bus can leave the town from.
+     *
+     * @return array<int, int>
+     */
+    public function stopsFor(Site $town): array
+    {
+        $ids = $town->locality
+            ? Site::where('locality', $town->locality)->pluck('id')->all()
+            : [$town->id];
+
+        $names = array_merge([$town->name], self::ALIASES[$town->name] ?? []);
+
+        $named = Site::where('bus_stop_type', 'Stop')
+            ->where(function ($q) use ($names) {
+                foreach ($names as $name) {
+                    $q->orWhere('name', $name)->orWhere('name', 'like', $name . ' %');
+                }
+            })
+            ->pluck('id')
+            ->all();
+
+        return array_values(array_unique(array_map('intval', array_merge($ids, $named))));
+    }
+
+    /**
+     * The next departures from one town, earliest first.
+     *
+     * @return Collection<int, array<string, mixed>>
+     */
+    public function from(Site $town, CarbonInterface $at, int $limit = 5): Collection
+    {
+        $stops = $this->stopsFor($town);
+
+        $today = $this->firstPerRoute(
+            $this->departures($stops)->where('rs.dept_time', '>=', $at->format('H:i:s'))->get(),
+            $limit
+        );
+
+        $rows = $today->map(fn ($row) => $this->row($row, $town, false));
+
+        if ($rows->count() < $limit) {
+            $tomorrow = $this->firstPerRoute(
+                $this->departures($stops)->whereNotIn('rs.route_id', $today->pluck('route_id')->all())->get(),
+                $limit - $rows->count()
+            );
+            $rows = $rows->concat($tomorrow->map(fn ($row) => $this->row($row, $town, true)));
+        }
+
+        return $rows->values();
+    }
+
+    /**
+     * The next departures from any of the towns, earliest first; a route
+     * passing several leaves from the first.
+     *
+     * @param  iterable<int, Site>  $towns
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function fromAny(iterable $towns, CarbonInterface $at, int $limit): Collection
+    {
+        return collect($towns)
+            ->flatMap(fn (Site $town) => $this->from($town, $at, $limit))
+            ->sortBy([['tomorrow', 'asc'], ['time', 'asc']])
+            ->unique('route_id')
+            ->take($limit)
+            ->values();
+    }
+
+    /** Departures from the stops, earliest first, never from a route's last stop. */
+    private function departures(array $stops)
+    {
+        return DB::table('route_stops as rs')
+            ->join('routes as r', 'r.id', '=', 'rs.route_id')
+            ->whereIn('rs.site_id', $stops ?: [0])
+            // A hop across town ("to Kudal St Depot" from Kudal) is not leaving it.
+            ->whereNotIn('r.destination_place_id', $stops ?: [0])
+            ->whereNotNull('rs.dept_time')
+            ->where('rs.dept_time', '<>', '00:00:00')
+            ->whereRaw('rs.serial_no < (SELECT MAX(x.serial_no) FROM route_stops x WHERE x.route_id = rs.route_id)')
+            ->select(
+                'rs.route_id',
+                'rs.dept_time',
+                'rs.distance',
+                'r.name',
+                'r.end_time',
+                DB::raw('(SELECT MAX(y.distance) FROM route_stops y WHERE y.route_id = rs.route_id) AS route_km'),
+                // When the bus reaches its last stop. The route's own end_time
+                // can disagree (15:45 on an overnight bus due at 05:50).
+                DB::raw("(SELECT COALESCE(NULLIF(z.arr_time, '00:00:00'), z.dept_time) FROM route_stops z WHERE z.route_id = rs.route_id ORDER BY z.serial_no DESC LIMIT 1) AS last_time")
+            )
+            ->orderBy('rs.dept_time')
+            ->orderBy('rs.route_id');
+    }
+
+    /** A route can pass two of the town's stops; it leaves once. */
+    private function firstPerRoute(Collection $rows, int $limit): Collection
+    {
+        return $rows->unique('route_id')->take(max(0, $limit))->values();
+    }
+
+    private function row(object $row, Site $town, bool $tomorrow): array
+    {
+        $via = preg_match('/\bvia\s+(.+)$/i', (string) $row->name, $m) ? trim($m[1]) : null;
+
+        $end = $row->last_time && $row->last_time !== '00:00:00' ? $row->last_time : $row->end_time;
+
+        $minutes = null;
+        if ($end && $end !== '00:00:00') {
+            $minutes = intdiv(strtotime($end) - strtotime($row->dept_time), 60);
+            if ($minutes <= 0) {
+                $minutes += 24 * 60;
+            }
+        }
+
+        $km = is_numeric($row->route_km) ? round((float) $row->route_km - (float) $row->distance, 1) : null;
+
+        return [
+            'route_id'    => (int) $row->route_id,
+            'town_id'     => (int) $town->id,
+            'time'        => substr($row->dept_time, 0, 5),
+            'tomorrow'    => $tomorrow,
+            'via'         => $via,
+            'minutes'     => $minutes,
+            'distance_km' => $km > 0 ? $km : null,
+        ];
+    }
+}
