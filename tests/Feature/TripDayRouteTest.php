@@ -5,7 +5,9 @@ namespace Tests\Feature;
 use App\Models\SavedTrip;
 use App\Models\Site;
 use App\Models\User;
+use App\Services\Trip\DayRoute;
 use App\Services\Trip\ItineraryAssembler;
+use App\Services\Trip\Polyline;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -20,6 +22,9 @@ use Tests\ApiTestCase;
 class TripDayRouteTest extends ApiTestCase
 {
     private const GOOGLE = 'https://routes.googleapis.com/*';
+
+    /** In these tests, the sea: south of this, no car goes (Sindhudurg's island). */
+    private const SHORE_LAT = 16.048;
 
     private User $traveller;
     private Site $fort;
@@ -314,5 +319,136 @@ class TripDayRouteTest extends ApiTestCase
 
         $this->assertNull($this->assertApiSuccess($this->nav($this->beach->id, 16.04, 73.45))->json('data.road'));
         Http::assertNothingSent();
+    }
+
+    /**
+     * Google as it answers near an island fort: no route (an empty body, not
+     * an error) to or from anywhere south of SHORE_LAT, and otherwise a route
+     * of 1 km and 2 min a leg, drawn straight through the points asked.
+     */
+    private function islandGoogle(): void
+    {
+        Http::fake(function (Request $request) {
+            $body   = $request->data();
+            $points = array_map(
+                fn ($p) => ['lat' => $p['location']['latLng']['latitude'], 'lng' => $p['location']['latLng']['longitude']],
+                array_merge([$body['origin']], $body['intermediates'] ?? [], [$body['destination']])
+            );
+
+            foreach ($points as $point) {
+                if ($point['lat'] < self::SHORE_LAT) {
+                    return Http::response([], 200);
+                }
+            }
+
+            $legs = count($points) - 1;
+
+            return Http::response(['routes' => [[
+                'distanceMeters' => 1000 * $legs,
+                'duration'       => (120 * $legs) . 's',
+                'polyline'       => ['encodedPolyline' => Polyline::encode($points)],
+                'legs'           => array_fill(0, $legs, ['distanceMeters' => 1000, 'duration' => '120s']),
+            ]]]);
+        });
+    }
+
+    public function test_a_day_through_an_island_fort_is_drawn_by_road_on_land_and_dashed_over_the_water(): void
+    {
+        $this->islandGoogle();
+        // Inside the fort, a couple of hundred metres from its gate.
+        $shrine = $this->place('Shivrajeshwar Temple', 16.0410, 73.4605, Site::find($this->fort->parent_id));
+        $trip   = $this->tripThrough([[$this->fort, $shrine, $this->beach, $this->temple]]);
+
+        $road = $this->assertApiSuccess($this->route(1, null, $trip->id))->json('data.road');
+
+        // Not one line for the day: an app that only knows that keeps its straight lines.
+        $this->assertNull($road['polyline']);
+        $this->assertSame([false, false, true, true], array_column($road['pieces'], 'by_road'));
+
+        $lines = array_map(fn ($p) => Polyline::decode($p['polyline']), $road['pieces']);
+        // Gate to shrine on foot; shrine over the water to where the road
+        // begins on the mainland; then by road to the beach and the temple.
+        $this->assertEquals([['lat' => 16.0423, 'lng' => 73.461], ['lat' => 16.041, 'lng' => 73.4605]], $lines[0]);
+        $this->assertEquals(['lat' => 16.041, 'lng' => 73.4605], $lines[1][0]);
+        $this->assertEquals(end($lines[1]), $lines[2][0]);
+        $this->assertGreaterThan(self::SHORE_LAT, $lines[2][0]['lat']);
+        $this->assertEquals(['lat' => 16.056, 'lng' => 73.47], end($lines[2]));
+
+        // Only a leg driven end to end has a road distance; the day's total is what is driven.
+        $this->assertSame([null, null, 1], array_map(fn ($l) => $l['distance_km'] === null ? null : (int) $l['distance_km'], $road['legs']));
+        $this->assertEquals(2.0, $road['distance_km']);
+        $this->assertSame(4, $road['minutes']);
+
+        // The whole day, then each leg, and the shrine's leg again from 0.6 km
+        // (still at sea) and 1.2 km (ashore) along.
+        Http::assertSentCount(6);
+
+        // Kept like any other road: the next look asks nothing.
+        $this->assertCount(4, $trip->fresh()->itinerary['days'][0]['road']['pieces']);
+        $this->route(1, null, $trip->id);
+        Http::assertSentCount(6);
+    }
+
+    public function test_a_day_no_car_can_drive_any_of_is_straight_and_not_asked_about_again(): void
+    {
+        $this->islandGoogle();
+        $shrine = $this->place('Shivrajeshwar Temple', 16.0410, 73.4605, Site::find($this->fort->parent_id));
+        $trip   = $this->tripThrough([[$this->fort, $shrine]]);
+
+        $this->assertNull($this->assertApiSuccess($this->route(1, null, $trip->id))->json('data.road'));
+        // The day, then its one leg — too short to try from further along.
+        Http::assertSentCount(2);
+        $this->assertArrayNotHasKey('road', $trip->fresh()->itinerary['days'][0]);
+
+        // Google said there is no road; it is not asked again on every look.
+        $this->assertNull($this->route(1, null, $trip->id)->json('data.road'));
+        Http::assertSentCount(2);
+    }
+
+    public function test_when_google_fails_part_way_nothing_is_kept_and_the_next_look_asks_again(): void
+    {
+        Http::fake([self::GOOGLE => Http::sequence()
+            ->push([], 200)->push(['error' => ['code' => 500]], 500)
+            ->push([], 200)->push(['error' => ['code' => 500]], 500)]);
+        $trip = $this->tripThrough([[$this->fort, $this->beach]]);
+
+        $this->assertNull($this->route(1, null, $trip->id)->json('data.road'));
+        $this->assertNull($this->route(1, null, $trip->id)->json('data.road'));
+
+        Http::assertSentCount(4);
+        $this->assertArrayNotHasKey('road', $trip->fresh()->itinerary['days'][0]);
+    }
+
+    public function test_a_day_spends_a_bounded_number_of_requests_finding_its_roads(): void
+    {
+        Http::fake([self::GOOGLE => Http::response([], 200)]);
+        $town = Site::find($this->fort->parent_id);
+        // Six places about 3 km apart, none of which Google can reach.
+        $places = array_map(fn ($i) => $this->place("Rock {$i}", 16.10 + 0.03 * $i, 73.50, $town), range(0, 5));
+        $trip   = $this->tripThrough([$places]);
+
+        $this->assertNull($this->route(1, null, $trip->id)->json('data.road'));
+        Http::assertSentCount(DayRoute::MAX_ASKS_PER_DAY);
+    }
+
+    public function test_navigating_to_an_island_fort_asks_once_and_draws_a_straight_line(): void
+    {
+        $this->islandGoogle();
+
+        $this->assertNull($this->assertApiSuccess($this->nav($this->fort->id, 16.0600, 73.4700))->json('data.road'));
+        $this->assertNull($this->nav($this->fort->id, 16.0600, 73.4700)->json('data.road'));
+
+        // No leg-by-leg search on the way: it would be repeated at every turn.
+        Http::assertSentCount(1);
+    }
+
+    public function test_polylines_are_google_encoded(): void
+    {
+        $points = [['lat' => 38.5, 'lng' => -120.2], ['lat' => 40.7, 'lng' => -120.95], ['lat' => 43.252, 'lng' => -126.453]];
+
+        // Google's own example.
+        $this->assertSame('_p~iF~ps|U_ulLnnqC_mqNvxq`@', Polyline::encode($points));
+        $this->assertEquals($points, Polyline::decode('_p~iF~ps|U_ulLnnqC_mqNvxq`@'));
+        $this->assertSame([], Polyline::decode(''));
     }
 }
