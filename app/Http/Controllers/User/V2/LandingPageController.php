@@ -182,7 +182,6 @@ class LandingPageController extends BaseController
             ? $this->nextDepartures->routes(
                 $routeQuery,
                 $request->filled('site_id') ? Site::find($request->site_id) : null,
-                $cities,
                 Carbon::createFromFormat('Y-m-d H:i:s', $request->datetime)
             )
             : $routeQuery->whereHas('routeStops', function ($query) use ($request) {
