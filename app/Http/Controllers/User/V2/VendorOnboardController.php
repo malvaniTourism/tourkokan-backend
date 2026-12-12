@@ -9,9 +9,9 @@ use App\Models\Roles;
 use App\Models\Site;
 use App\Models\UserRoleRequest;
 use App\Rules\Town;
-use App\Services\Community\CommunityMeta;
 use App\Services\ProductService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -129,12 +129,11 @@ class VendorOnboardController extends BaseController
             }
         }
 
-        $siteInput = $request->except([
-            'categories', 'product', 'consent',
-            'reg_type', 'reg_number', 'reg_doc', 'verification_status', 'verified_at',
-        ]);
-        // Never a shared place's community block: it names whom approval pays.
-        $siteInput['meta_data']         = CommunityMeta::scrub($siteInput['meta_data'] ?? null);
+        // Only what the business form fills in, as on addSite — see
+        // Site::VENDOR_FIELDS. Review state, verification, meta_data (a shared
+        // place's community block names whom approval pays) and the owner are
+        // set here, never by the client.
+        $siteInput = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $siteInput['user_id']           = $userId;
         $siteInput['status']            = false;
         $siteInput['submission_status'] = 'pending';

@@ -9,7 +9,7 @@ use App\Models\Category;
 use App\Rules\Town;
 use App\Support\NameSearch;
 use App\Services\SiteService;
-use App\Services\Community\CommunityMeta;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -50,20 +50,28 @@ class SiteController extends BaseController
     {
         $user_id = auth()->id();
 
+        // Approved and live, or the caller's own (Site::visibleTo). Anything
+        // else fails exactly as an id that does not exist does, so the answer
+        // does not even confirm that a pending or rejected site is there.
         $validator = Validator::make($request->all(), [
-            'id' => 'required|exists:sites,id'
+            'id' => ['required', Rule::exists('sites', 'id')->where(
+                fn ($q) => $q->whereIn('id', Site::visibleTo($user_id)->select('id'))
+            )],
         ]);
 
         if ($validator->fails()) {
             return $this->sendError($validator->errors(), '', 200);
         }
 
-        $city = Site::withCount(['sites', 'gallery', 'comment'])
+        // The places under it are other people's sites: only the public ones,
+        // counted the same way, as the site lists do.
+        $city = Site::withCount(['sites' => fn ($query) => $query->approved(), 'gallery', 'comment'])
             ->withAvg('rating', 'rate')
             ->with([
                 'categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category',
                 'sites' => function ($query) {
-                    $query->with('categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category')
+                    $query->approved()
+                        ->with('categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category')
                         ->limit(5);
                 },
                 'comment' => function ($query) {
@@ -92,9 +100,14 @@ class SiteController extends BaseController
                     ->where('favourites.favouritable_type', (new Site)->getMorphClass())
                     ->where('favourites.user_id', $user_id);
             }, 'is_favorite')
+            ->visibleTo($user_id)
             ->latest()
             ->limit(5)
             ->find($request->id);
+
+        if (!$city) {
+            return $this->sendError(['id' => [__('validation.exists', ['attribute' => 'id'])]], '', 200);
+        }
 
         $city->setAttribute('trending',  $this->siteService->getTrending($request->id));
         $city->setAttribute('hot_sites', $this->siteService->getHotSites($request->id));
@@ -379,10 +392,11 @@ class SiteController extends BaseController
             return $this->sendError($validator->errors(), '', 422);
         }
 
-        // verification fields are server-controlled — never mass-assigned from the client
-        $input = $request->except(['categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
-        // Nor a shared place's community block: it names whom approval pays.
-        $input['meta_data']         = CommunityMeta::scrub($input['meta_data'] ?? null);
+        // Only what the business form fills in. Review state, verification,
+        // meta_data (a shared place's community block names whom approval
+        // pays) and the owner are set here or by an admin, never by the
+        // client — see Site::VENDOR_FIELDS.
+        $input = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $input['user_id']           = $userId;
         $input['status']            = false;
         $input['submission_status'] = 'pending';
@@ -549,15 +563,13 @@ class SiteController extends BaseController
             return $this->sendError('Submission not found or cannot be edited.', '', 404);
         }
 
-        // verification fields are server-controlled — never mass-assigned from the client.
-        // Nor the owner: a business with none would pass for a shared place.
-        $input          = $request->except(['id', 'user_id', 'categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
+        // Only what the business form fills in — see Site::VENDOR_FIELDS. Not
+        // the review state (an edit of a live business goes back to review,
+        // below), not verification, not meta_data (a shared place's community
+        // block names whom approval pays), and not the owner: a business with
+        // none would pass for a shared place.
+        $input          = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $previousStatus = $site->submission_status;
-
-        // Nor a shared place's community block: it names whom approval pays.
-        if (array_key_exists('meta_data', $input)) {
-            $input['meta_data'] = CommunityMeta::scrub($input['meta_data']);
-        }
 
         if (in_array($previousStatus, ['rejected', 'approved'])) {
             $input['submission_status'] = 'pending';

@@ -725,8 +725,10 @@ class CommunityPlacesTest extends ApiTestCase
             'meta_data' => ['community' => $block, 'note' => 'kept'],
         ]))->json('data.id');
 
+        // meta_data is not a field the business form writes at all (see
+        // Site::VENDOR_FIELDS), so nothing of what was sent is stored.
         $site = Site::findOrFail($id);
-        $this->assertSame(['note' => 'kept'], $site->meta_data, 'the rest of what was sent is kept');
+        $this->assertNull($site->meta_data);
 
         // Nor on an edit, as a JSON string, while also trying to drop the owner.
         $this->assertApiSuccess($this->actingAs($vendor, 'api')->postJson('/api/v2/updateMySubmission', [
@@ -756,12 +758,17 @@ class CommunityPlacesTest extends ApiTestCase
             $this->actingAs($this->meera, 'api')->postJson('/api/v2/getSite', ['id' => $site->id])
         );
 
-        $pending = $getSite($place);
-        $this->assertSame(['how_to_reach' => 'Walk up from the ST stand.'], $pending->json('data.meta_data'));
+        // Until approved, getSite does not open a shared place at all (see
+        // PublicSiteVisibilityTest); once it is live, the block stays out.
+        foreach ([$place, $bare] as $site) {
+            $site->forceFill(['submission_status' => 'approved', 'status' => true])->save();
+        }
+
+        $live = $getSite($place);
+        $this->assertSame(['how_to_reach' => 'Walk up from the ST stand.'], $live->json('data.meta_data'));
         $this->assertNull($getSite($bare)->json('data.meta_data'));
 
-        // Live, in its kind's list.
-        $place->forceFill(['submission_status' => 'approved', 'status' => true])->save();
+        // In its kind's list.
         $list = $this->assertApiSuccess($this->actingAs($this->meera, 'api')->postJson('/api/v2/sites', [
             'apitype' => 'list', 'category' => 'msrtc',
         ]));
@@ -770,7 +777,7 @@ class CommunityPlacesTest extends ApiTestCase
             collect($list->json('data.data'))->firstWhere('id', $place->id)['meta_data']
         );
 
-        foreach ([$pending, $getSite($place), $list] as $response) {
+        foreach ([$live, $list] as $response) {
             foreach (['submitted_by', 'confirmer_ids', 'confirmations', 'accuracy_m'] as $key) {
                 $this->assertStringNotContainsString("\"{$key}\"", $response->getContent());
             }

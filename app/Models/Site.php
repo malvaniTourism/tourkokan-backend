@@ -71,6 +71,34 @@ class Site extends Model
     ];
 
     /**
+     * What a vendor's own business form may write: addSite, updateMySubmission
+     * and the web's vendorOnboard. Callers take the intersection of this and
+     * the fields they validated, never `$request->except(...)`.
+     *
+     * Everything else that is fillable is decided by the server or an admin:
+     * `status`, `submission_status`, `rejection_reason`, `is_primary` (its own
+     * endpoint, approved sites only), `verification_status`, `verified_at`,
+     * `meta_data`, `user_id`, `is_hot_place`, `bus_stop_type`. A blacklist of
+     * those let a vendor send `submission_status=approved&status=1` and go
+     * live without review.
+     */
+    public const VENDOR_FIELDS = [
+        'name',
+        'parent_id',
+        'description',
+        'tag_line',
+        'domain_name',
+        'phone',
+        'whatsapp',
+        'latitude',
+        'longitude',
+        'pin_code',
+        'social_media',
+        'speciality',
+        'rules',
+    ];
+
+    /**
      * The attributes that should be hidden for serialization.
      *
      * @var array
@@ -148,6 +176,24 @@ class Site extends Model
     public function scopeApproved($query)
     {
         return $query->where('submission_status', 'approved')->where('status', true);
+    }
+
+    /**
+     * The sites one caller may open on a public single-site endpoint
+     * (getSite, a site's gallery, its comments).
+     *
+     * Anyone, once a site is approved and live. Its owner (`user_id`) whatever
+     * its state, so a vendor can open and edit a business still under review
+     * or sent back. Nobody else: a pending or rejected site's exact position,
+     * gallery and unreviewed photos are not public. A shared place has no
+     * owner, so until it is approved it is nobody's to open — its contributor
+     * follows it through community/mine. Admins read through the admin API.
+     */
+    public function scopeVisibleTo($query, ?int $userId)
+    {
+        return $query->where(fn ($q) => $q
+            ->where(fn ($live) => $live->approved())
+            ->when($userId, fn ($own) => $own->orWhere('user_id', $userId)));
     }
 
     /** The kinds of place a business can be in. */
