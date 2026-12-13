@@ -108,6 +108,8 @@ class NextDeparturesTest extends ApiTestCase
         $this->assertSame('Malvan To Devgad Via Are Fata', $devgad['name']);
         $this->assertSame('Devgad', $devgad['destination_place']['name']);
         $this->assertSame('Malvan', $devgad['departure']['from']['name']);
+        // Which of the route's stops it leaves from: the stand, not the town.
+        $this->assertSame($this->malvanStand->id, $devgad['departure']['stop_id']);
         $this->assertSame('Are Fata', $devgad['departure']['via']);
         $this->assertSame(185, $devgad['departure']['minutes']);
         $this->assertEquals(98.3, $devgad['departure']['distance_km']);
@@ -146,6 +148,11 @@ class NextDeparturesTest extends ApiTestCase
     public function test_a_route_with_no_times_recorded_is_not_listed(): void
     {
         $this->route('Malvan To Devgad Untimed', [[$this->malvan, '00:00:00', 0], [$this->devgad, '00:00:00', 98]], '00:00:00');
+        // The importer times an untimed route's stops from midnight; "00:07"
+        // at its second stop is not a bus leaving Malvan at seven past twelve.
+        $this->route('Achra To Devgad Untimed', [
+            [$this->site('Achra'), '00:00:00', 0], [$this->malvanStand, '00:07:00', 4], [$this->devgad, '00:40:00', 20],
+        ], '00:00:00');
 
         $this->assertSame([], $this->routes($this->malvan));
     }
@@ -207,6 +214,7 @@ class NextDeparturesTest extends ApiTestCase
 
         $this->assertSame(['Malvan To Devgad', 'Kudal To Malvan', 'Panjim To Pune'], array_column($routes, 'name'));
         $this->assertSame(['Malvan', 'Kudal', 'Panjim'], array_map(fn ($r) => $r['departure']['from']['name'], $routes));
+        $this->assertSame($this->malvan->id, $routes[0]['departure']['stop_id']);
         $this->assertEquals(470, $routes[2]['departure']['distance_km']);
         $this->assertSame(720, $routes[2]['departure']['minutes']);
     }
@@ -220,6 +228,24 @@ class NextDeparturesTest extends ApiTestCase
 
         $this->assertSame(['05:20', '06:10'], array_column($departures, 'time'));
         $this->assertSame([true, true], array_column($departures, 'tomorrow'));
+    }
+
+    public function test_a_marathi_reader_gets_the_same_buses_as_anyone(): void
+    {
+        // A site's name reads in the reader's language; the town's bus stops
+        // are still found by its English name.
+        $kudal = $this->taluka('Kudal');
+        $kudal->forceFill(['mr_name' => 'कुडाळ'])->save();
+        $depot = $this->site('Kudal St Depot', null, 'Stop');
+        $this->route('Kudal Depot To Devgad Via Kudal', [[$depot, '09:00:00', 0], [$this->devgad, '11:00:00', 60]], '11:00:00');
+        $this->traveller->forceFill(['language' => 'mr'])->save();
+
+        $routes = $this->routes($kudal);
+
+        $this->assertSame(['09:00'], array_column(array_column($routes, 'departure'), 'time'));
+        $this->assertSame('कुडाळ', $routes[0]['departure']['from']['name']);
+        // "via Kudal" on a bus leaving Kudal says nothing, in either language.
+        $this->assertNull($routes[0]['departure']['via']);
     }
 
     public function test_without_a_time_the_landing_page_keeps_its_latest_routes(): void
