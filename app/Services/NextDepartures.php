@@ -22,7 +22,8 @@ use Illuminate\Support\Facades\DB;
  * One row per route, at its first departure from any of those stops at or
  * after the time asked, in departure order. A bus that ends its journey here,
  * or at another of the town's stops, is not leaving it, so neither counts. A
- * stop with no time recorded (00:00:00) has nothing to show, so it is skipped.
+ * stop with no time recorded (00:00:00) has nothing to show, so it is skipped,
+ * and so is every stop of a route that has no start time.
  * When fewer than `$limit` are left that day, the next day's first buses fill
  * the list, marked `tomorrow`, so it is never empty while any bus has a time.
  *
@@ -43,8 +44,9 @@ class NextDepartures
 
     /**
      * The routes leaving next, each with a `departure`: when (`time`, and
-     * `tomorrow`), from which town, `via`, the ride's `minutes` and
-     * `distance_km` from that stop to the end of the line.
+     * `tomorrow`), from which town (`from`) and at which of the route's stops
+     * (`stop_id`, a site id), `via`, the ride's `minutes` and `distance_km`
+     * from that stop to the end of the line.
      *
      * @param  Builder  $query  The landing page's route query: its columns and
      *                          relations, so a route opens on the timetable as before.
@@ -67,11 +69,16 @@ class NextDepartures
             ->filter(fn (array $row) => $routes->has($row['route_id']))
             ->map(function (array $row) use ($routes, $towns) {
                 $route = $routes->get($row['route_id']);
+                $from  = $towns->get($row['town_id']);
                 $route->setAttribute('departure', [
                     'time'        => $row['time'],
                     'tomorrow'    => $row['tomorrow'],
-                    'from'        => $towns->get($row['town_id'])?->only(['id', 'name', 'mr_name']),
-                    'via'         => $row['via'],
+                    'from'        => $from?->only(['id', 'name', 'mr_name']),
+                    // The stop itself, so the route's page can mark where to board
+                    // without matching names, which read in the user's language.
+                    'stop_id'     => $row['stop_id'],
+                    // A bus leaving Kudal "via Kudal" says nothing.
+                    'via'         => $from && self::sameTown($row['via'], self::englishName($from)) ? null : $row['via'],
                     'minutes'     => $row['minutes'],
                     'distance_km' => $row['distance_km'],
                 ]);
@@ -92,7 +99,8 @@ class NextDepartures
             ? Site::where('locality', $town->locality)->pluck('id')->all()
             : [$town->id];
 
-        $names = array_merge([$town->name], self::ALIASES[$town->name] ?? []);
+        $name  = self::englishName($town);
+        $names = array_merge([$name], self::ALIASES[$name] ?? []);
 
         $named = Site::where('bus_stop_type', 'Stop')
             ->where(function ($q) use ($names) {
@@ -146,6 +154,7 @@ class NextDepartures
             ->where('r.start_time', '<>', '00:00:00')
             ->select(
                 'r.id as route_id',
+                'r.source_place_id as stop_id',
                 'r.start_time as dept_time',
                 DB::raw('0 AS distance'),
                 'r.name',
@@ -181,9 +190,14 @@ class NextDepartures
             ->whereNotIn('r.destination_place_id', $stops ?: [0])
             ->whereNotNull('rs.dept_time')
             ->where('rs.dept_time', '<>', '00:00:00')
+            // A route with no start time has stops counted from midnight by the
+            // importer ("00:07"): a time on paper, not a bus anyone can catch.
+            ->whereNotNull('r.start_time')
+            ->where('r.start_time', '<>', '00:00:00')
             ->whereRaw('rs.serial_no < (SELECT MAX(x.serial_no) FROM route_stops x WHERE x.route_id = rs.route_id)')
             ->select(
                 'rs.route_id',
+                'rs.site_id as stop_id',
                 'rs.dept_time',
                 'rs.distance',
                 'r.name',
@@ -201,6 +215,26 @@ class NextDepartures
     private function firstPerRoute(Collection $rows, int $limit): Collection
     {
         return $rows->unique('route_id')->take(max(0, $limit))->values();
+    }
+
+    /**
+     * A site's name as stored. `$site->name` reads in the signed-in user's
+     * language (a Marathi user gets the Marathi name), and bus stops and route
+     * names are matched on the English one.
+     */
+    private static function englishName(Site $site): string
+    {
+        return (string) ($site->getRawOriginal('name') ?? $site->name);
+    }
+
+    /** "Kudal" and "Kudal St Depot" are one town; "Kudalwadi" is another village. */
+    private static function sameTown(?string $a, ?string $b): bool
+    {
+        $norm = fn (?string $v) => trim((string) preg_replace('/[^a-z0-9]+/', ' ', strtolower((string) $v)));
+        [$x, $y] = [$norm($a), $norm($b)];
+
+        return $x !== '' && $y !== ''
+            && ($x === $y || str_starts_with($x, $y . ' ') || str_starts_with($y, $x . ' '));
     }
 
     /** @param  int  $townId  Where the bus leaves: the town, or the route's start. */
@@ -223,6 +257,7 @@ class NextDepartures
         return [
             'route_id'    => (int) $row->route_id,
             'town_id'     => $townId,
+            'stop_id'     => $row->stop_id ? (int) $row->stop_id : null,
             'time'        => substr($row->dept_time, 0, 5),
             'tomorrow'    => $tomorrow,
             'via'         => $via,
