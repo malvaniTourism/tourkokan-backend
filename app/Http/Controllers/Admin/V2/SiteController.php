@@ -91,7 +91,7 @@ class SiteController extends BaseController
 
         // Any word of the name, in English or Marathi. See NameSearch.
         if ($term = NameSearch::term($request->input('search'))) {
-            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term);
+            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term, 'sites.meta_data');
             NameSearch::startsWithFirst($sites, 'sites.name', $term);
         }
         if ($request->has('type') && $request->input('type') == 'bus') {
@@ -286,6 +286,22 @@ class SiteController extends BaseController
                     Storage::delete($rawPath);
                 }
                 $input[$field] = uploadFile($image, $uploadPath)['path'];
+            }
+        }
+
+        // The form sends meta_data back whole. Google's place and the other
+        // names of a site are written by the location commands, not typed
+        // here, so an edit that does not mention them keeps them.
+        if ($request->filled('meta_data')) {
+            $incoming = json_decode($request->input('meta_data'), true);
+            $current  = is_array($site->meta_data) ? $site->meta_data : [];
+            if (is_array($incoming)) {
+                foreach (['google', 'aliases'] as $kept) {
+                    if (! array_key_exists($kept, $incoming) && array_key_exists($kept, $current)) {
+                        $incoming[$kept] = $current[$kept];
+                    }
+                }
+                $input['meta_data'] = $incoming;
             }
         }
 

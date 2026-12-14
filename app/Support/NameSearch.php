@@ -39,12 +39,22 @@ final class NameSearch
      * Rows where any of `$columns` has a word starting with `$term`: "fort"
      * finds "Sindhudurg Fort", "sea trails" finds "Sindhudurg Sea Trails".
      */
-    public static function whereWordStarts($query, array $columns, string $term)
+    public static function whereWordStarts($query, array $columns, string $term, ?string $aliasesIn = null)
     {
-        return $query->where(function ($q) use ($columns, $term) {
+        return $query->where(function ($q) use ($columns, $term, $aliasesIn) {
             foreach ($columns as $column) {
                 $q->orWhere($column, 'like', $term . '%')
                     ->orWhere($column, 'like', '% ' . $term . '%');
+            }
+
+            // A place's other names (Google's spelling, an older one), kept
+            // as a list in `meta_data.aliases`: matched the same way, at the
+            // start of any word of any of them. JSON text is compared in a
+            // binary collation, so both sides are lower-cased.
+            if ($aliasesIn !== null) {
+                $aliases = "LOWER(JSON_UNQUOTE(JSON_EXTRACT({$aliasesIn}, '$.aliases')))";
+                $q->orWhereRaw("{$aliases} LIKE LOWER(?)", ['%"' . $term . '%'])
+                    ->orWhereRaw("{$aliases} LIKE LOWER(?)", ['% ' . $term . '%']);
             }
         });
     }

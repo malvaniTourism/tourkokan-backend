@@ -228,7 +228,7 @@ class SiteController extends BaseController
         // Any word of the name, in English or Marathi; names that start with
         // what was typed first. See NameSearch.
         if ($term = NameSearch::term($request->input('search'))) {
-            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term);
+            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term, 'sites.meta_data');
             NameSearch::startsWithFirst($sites, 'sites.name', $term);
         }
 
