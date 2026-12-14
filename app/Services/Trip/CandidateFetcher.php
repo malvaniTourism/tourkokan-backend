@@ -415,6 +415,15 @@ class CandidateFetcher
      */
     public function present(Collection $sites): array
     {
+        // The town and the first photo, for the place card the app draws on
+        // the picking map and in the list: most places have their photos in
+        // the gallery rather than a main image. Loaded once for the lot.
+        (new \Illuminate\Database\Eloquent\Collection($sites->filter(fn ($site) => $site instanceof Site && $site->exists)->all()))
+            ->loadMissing([
+                'site:id,name,mr_name',
+                'gallery' => fn ($q) => $q->orderBy('id'),
+            ]);
+
         return $sites->map(fn ($site) => [
             'id'         => (int) $site->id,
             'name'       => $site->name,
@@ -429,6 +438,17 @@ class CandidateFetcher
             'key'        => $site->custom_key ?? null,
             'image'      => $site->image,
             'logo'       => $site->logo,
+            // The photo a place was listed with when it has no main image,
+            // in the shape the site lists send, and its town in both
+            // languages, raw: the accessor answers in whichever language
+            // asked first. As ItineraryAssembler::withPlaceFacts sends them.
+            'gallery'    => $site->exists && $site->relationLoaded('gallery') && ($photo = $site->gallery->first())
+                ? [['path' => $photo->path]]
+                : [],
+            'town'       => $site->exists && $site->relationLoaded('site') ? $site->site?->getRawOriginal('name') : null,
+            'town_mr'    => $site->exists && $site->relationLoaded('site') ? ($site->site?->mr_name ?: null) : null,
+            // Null, not 0, when nobody has rated it.
+            'rating_avg_rate' => $site->rating_avg_rate === null ? null : round((float) $site->rating_avg_rate, 1),
             'latitude'   => $site->latitude,
             'longitude'  => $site->longitude,
             'verified'   => $site->verification_status === 'verified',
