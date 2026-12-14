@@ -141,4 +141,16 @@ class PlaceSearchTest extends ApiTestCase
         $this->assertSame('Sea Trails', NameSearch::term("  Sea   Trails "));
         $this->assertSame('100\\% off\\_now\\\\', NameSearch::term('100% off_now\\'));
     }
+
+    public function test_a_place_is_found_by_its_other_names_too(): void
+    {
+        // Google's spelling of the beach, kept by sites:google-apply.
+        $beach = $this->place('Bhogwe Beach', 'भोगवे किनारा', Category::where('code', 'fort')->first());
+        $beach->forceFill(['meta_data' => ['aliases' => ['Bhogave Beach', 'Bhogwe Sea Shore']]])->save();
+
+        $this->assertSame(['Bhogwe Beach'], $this->search('bhogave'), 'the start of another name');
+        $this->assertSame(['Bhogwe Beach'], $this->search('Sea Shore'), 'any word of another name');
+        $this->assertSame(['Bhogwe Beach'], $this->search('Bhogwe'), 'its own name as before');
+        $this->assertSame([], $this->search('ave'), 'not the middle of a word');
+    }
 }

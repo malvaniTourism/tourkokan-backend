@@ -3,6 +3,7 @@
 namespace App\Services\Trip;
 
 use App\Models\SavedTrip;
+use App\Models\Site;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -172,10 +173,12 @@ class DayRoute
     public function points(array $stops): array
     {
         $points = [];
+        $now    = $this->positionsNow($stops);
 
         foreach ($stops as $stop) {
-            $lat = $stop['site']['latitude'] ?? null;
-            $lng = $stop['site']['longitude'] ?? null;
+            $id  = (int) ($stop['site']['id'] ?? 0);
+            $lat = $now[$id]['latitude'] ?? $stop['site']['latitude'] ?? null;
+            $lng = $now[$id]['longitude'] ?? $stop['site']['longitude'] ?? null;
 
             if (!is_numeric($lat) || !is_numeric($lng) || ((float) $lat == 0.0 && (float) $lng == 0.0)) {
                 continue;
@@ -196,6 +199,27 @@ class DayRoute
         }
 
         return array_slice($points, 0, self::MAX_POINTS);
+    }
+
+    /**
+     * The places' positions now, by site id: a plan keeps the position each
+     * place had when planned, and the road is drawn between where the places
+     * are (see ItineraryAssembler::position).
+     *
+     * @return array<int, array{latitude?: string, longitude?: string}>
+     */
+    private function positionsNow(array $stops): array
+    {
+        $ids = array_values(array_filter(array_map(fn ($s) => (int) ($s['site']['id'] ?? 0), $stops)));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return Site::whereIn('id', $ids)
+            ->get(['id', 'latitude', 'longitude'])
+            ->mapWithKeys(fn (Site $site) => [$site->id => ItineraryAssembler::position($site)])
+            ->all();
     }
 
     /** Same places in the same order, same key — whichever trip they are on. */

@@ -451,4 +451,24 @@ class TripDayRouteTest extends ApiTestCase
         $this->assertEquals($points, Polyline::decode('_p~iF~ps|U_ulLnnqC_mqNvxq`@'));
         $this->assertSame([], Polyline::decode(''));
     }
+
+    public function test_a_place_moved_since_the_trip_was_planned_is_shown_where_it_is_now(): void
+    {
+        // The temple's pin was in the sea when the trip was planned; it has
+        // been put right since (by hand, or from Google).
+        $this->temple->forceFill(['latitude' => 16.0762848, 'longitude' => 73.464978])->save();
+        $this->google();
+
+        $itinerary = $this->assertApiSuccess($this->actingAs($this->traveller, 'api')
+            ->postJson('/api/v2/trip/getTrip', ['trip_id' => $this->trip->id]))->json('data.itinerary');
+        $temple = collect($itinerary['days'][0]['stops'])->firstWhere('site.id', $this->temple->id);
+        $this->assertEquals([16.0762848, 73.464978], [(float) $temple['site']['latitude'], (float) $temple['site']['longitude']]);
+
+        // A place with no position keeps none; nothing is made up for it.
+        $well = collect($itinerary['days'][0]['stops'])->firstWhere('site.id', $this->nowhere->id);
+        $this->assertNull($well['site']['latitude'] ?? null);
+
+        $this->assertApiSuccess($this->route());
+        Http::assertSent(fn (Request $r) => $r->data()['destination']['location']['latLng'] == ['latitude' => 16.076285, 'longitude' => 73.464978]);
+    }
 }

@@ -98,4 +98,14 @@ return [
         'key'         => env('GOOGLE_ROUTES_KEY'),
         'monthly_cap' => (int) env('GOOGLE_ROUTES_MONTHLY_CAP', 9000),
     ],
+
+    // Places API (New): finding each site's Google place, and the daily
+    // refresh that keeps the positions taken from it under 30 days old, as
+    // Google's terms require (place ids may be kept; coordinates may not).
+    // See App\Services\Geo\GooglePlaces and sites:google-refresh.
+    'google_places' => [
+        'key'          => env('GOOGLE_PLACES_KEY'),
+        'monthly_cap'  => (int) env('GOOGLE_PLACES_MONTHLY_CAP', 15000),
+        'refresh_days' => (int) env('GOOGLE_PLACES_REFRESH_DAYS', 25),
+    ],
 ];
