@@ -78,7 +78,12 @@ class SiteGoogleMatcherTest extends TestCase
         $reasons = $this->matcher->decide($stop, [$this->place('Rameshwar Temple Bus Stand', 73.45, ['place_of_worship'])])['reasons'];
         $this->assertContains('name_differs', $reasons);
         $this->assertContains('not_a_bus_stop', $reasons);
-        $this->assertSame('auto', $this->matcher->decide(['name' => 'Kolamb', 'stop' => true], [$this->place('Kolamb Bus Stop', 73.45, ['bus_stop'])])['decision']);
+        $this->assertSame('auto', $this->matcher->decide(['name' => 'Kolamb', 'stop' => true, 'taluka' => 'West'], [$this->place('Kolamb Bus Stop', 73.45, ['bus_stop'])])['decision']);
+        // With no taluka it was searched district-wide: the same name is not enough.
+        $this->assertSame(['review', ['stop_without_taluka']], array_values(array_intersect_key(
+            $this->matcher->decide(['name' => 'Rameshwar Stop', 'stop' => true], [$this->place('Rameshwar', 73.45, ['bus_stop'])]),
+            ['decision' => 1, 'reasons' => 1]
+        )));
     }
 
     public function test_the_first_good_answer_wins_and_nothing_in_the_district_is_none(): void
@@ -132,7 +137,7 @@ class SiteGoogleMatcherTest extends TestCase
         $this->assertContains('name_differs', $decide(['name' => 'Vetal', 'stop' => true], 'Vetal Bambarde', ['bus_stop'])['reasons']);
         $this->assertContains('name_differs', $decide(['name' => 'Kasral Gpo', 'stop' => true], 'Kasal Bus Stand', ['bus_station'])['reasons']);
         $this->assertSame('auto', $decide(['name' => 'Sade Waghotan', 'stop' => true], 'Sadevaghotan', ['bus_stop'])['decision']);
-        $this->assertContains('common_stop_name', $this->matcher->decide(['name' => 'Ganesh Mandir', 'stop' => true], [$this->place('Ganesh Mandir', 73.45, ['bus_stop'])])['reasons']);
+        $this->assertContains('stop_without_taluka', $this->matcher->decide(['name' => 'Ganesh Mandir', 'stop' => true], [$this->place('Ganesh Mandir', 73.45, ['bus_stop'])])['reasons']);
         // A village where buses stop is still judged as a village.
         $this->assertSame('auto', $decide(['name' => 'Kolamb', 'village' => true, 'stop' => true], 'Kolamb', ['locality', 'political'])['decision']);
         // A gram panchayat office may sit on its village's point; a fort may not.
