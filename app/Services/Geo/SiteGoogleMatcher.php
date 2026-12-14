@@ -18,7 +18,8 @@ use App\Services\Community\PlaceNameMatcher;
  *    the coast for beaches and jetties (SHORE_KM);
  *  - it is the right sort of place: a village is a village or locality on
  *    Google (even where buses stop), an MSRTC stop is a bus stop or
- *    station, and any other place ("Kolamb Beach") is not answered by the
+ *    station (and only in a known taluka: a stop searched across the whole
+ *    district always waits for a person), and any other place ("Kolamb Beach") is not answered by the
  *    village it is in ("Kolamb") — a gram panchayat office alone may be.
  * Anything else that Google found is "review", with the reasons. "none"
  * when Google found nothing in the district.
@@ -165,10 +166,13 @@ class SiteGoogleMatcher
             if (! array_intersect($types, self::STOP_TYPES)) {
                 $reasons[] = 'not_a_bus_stop';
             }
-            // "Ganesh Mandir" with no taluka: one of many in the district.
-            if (empty($site['taluka']) && $this->names->kind((string) $site['name']) !== null
-                && $this->names->kind((string) $site['name']) !== 'bus') {
-                $reasons[] = 'common_stop_name';
+            // A stop whose taluka we do not know is searched across the whole
+            // district, and its name is seldom only one place's: "Rameshwar
+            // Stop" on the Sawantwadi–Vengurla buses was put at Devgad's
+            // Rameshwar, and Dhuriwada, Korjai and Kumbhar as far out. Even
+            // the very same name waits for a person.
+            if (empty($site['taluka'])) {
+                $reasons[] = 'stop_without_taluka';
             }
         } elseif (! empty($site['office'])) {
             // A gram panchayat office is a government office, or failing
