@@ -6,7 +6,10 @@ use App\Models\Site;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\Category;
+use App\Rules\Town;
+use App\Support\NameSearch;
 use App\Services\SiteService;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -47,20 +50,28 @@ class SiteController extends BaseController
     {
         $user_id = auth()->id();
 
+        // Approved and live, or the caller's own (Site::visibleTo). Anything
+        // else fails exactly as an id that does not exist does, so the answer
+        // does not even confirm that a pending or rejected site is there.
         $validator = Validator::make($request->all(), [
-            'id' => 'required|exists:sites,id'
+            'id' => ['required', Rule::exists('sites', 'id')->where(
+                fn ($q) => $q->whereIn('id', Site::visibleTo($user_id)->select('id'))
+            )],
         ]);
 
         if ($validator->fails()) {
             return $this->sendError($validator->errors(), '', 200);
         }
 
-        $city = Site::withCount(['sites', 'gallery', 'comment'])
+        // The places under it are other people's sites: only the public ones,
+        // counted the same way, as the site lists do.
+        $city = Site::withCount(['sites' => fn ($query) => $query->approved(), 'gallery', 'comment'])
             ->withAvg('rating', 'rate')
             ->with([
                 'categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category',
                 'sites' => function ($query) {
-                    $query->with('categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category')
+                    $query->approved()
+                        ->with('categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category')
                         ->limit(5);
                 },
                 'comment' => function ($query) {
@@ -89,9 +100,14 @@ class SiteController extends BaseController
                     ->where('favourites.favouritable_type', (new Site)->getMorphClass())
                     ->where('favourites.user_id', $user_id);
             }, 'is_favorite')
+            ->visibleTo($user_id)
             ->latest()
             ->limit(5)
             ->find($request->id);
+
+        if (!$city) {
+            return $this->sendError(['id' => [__('validation.exists', ['attribute' => 'id'])]], '', 200);
+        }
 
         $city->setAttribute('trending',  $this->siteService->getTrending($request->id));
         $city->setAttribute('hot_sites', $this->siteService->getHotSites($request->id));
@@ -125,7 +141,7 @@ class SiteController extends BaseController
         $user = auth()->user();
 
         $validator = Validator::make($request->all(), [
-            'search'    => 'sometimes|nullable|string|alpha|max:255',
+            'search'    => NameSearch::RULE,
             'type'      => 'sometimes|required|string|max:255|in:bus',
             'apitype'   => 'required|string|max:255|in:list,dropdown',
             'category'  => ($request->has('type') || $request->has('global')) ? 'nullable|exists:categories,code' : 'nullable|required_without:parent_id|exists:categories,code',
@@ -173,7 +189,10 @@ class SiteController extends BaseController
             $withArr = ['categories:id,name,mr_name,code,parent_id,icon,status,is_hot_category'];
         }
 
-        $sites = Site::with($withArr);
+        // Only what a tourist may see: a business still under review, or rejected,
+        // was listed to everyone. Also the rule the category counts use
+        // (Category::liveSites), so a count and the list it opens agree.
+        $sites = Site::with($withArr)->approved();
 
         if (isValidReturn($request, 'category') == "emergency") {
             $category = Category::with('subCategories')->where('code', 'emergency')->first();
@@ -197,12 +216,20 @@ class SiteController extends BaseController
             $sites = $sites->where('parent_id', '=', $request->parent_id);
         }
 
-        if ($request->has('global')) {
-            $sites = $sites->whereNotNull('parent_id');
+        // Searching everything leaves out places with no town above them — the
+        // country, the districts, bus stands never placed — but not businesses.
+        // A category's own list leaves out nothing: its count does not, and
+        // requiring a town here opened "Railway Station (2)" or "Tour Operator (2)"
+        // onto an empty list or a short one.
+        if ($request->has('global') && !$request->filled('category')) {
+            $sites = $sites->where(fn ($q) => $q->whereNotNull('parent_id')->orWhereNotNull('user_id'));
         }
 
-        if ($request->has('search')) {
-            $sites = $sites->where('name', 'like', $request->input('search') . '%');
+        // Any word of the name, in English or Marathi; names that start with
+        // what was typed first. See NameSearch.
+        if ($term = NameSearch::term($request->input('search'))) {
+            NameSearch::whereWordStarts($sites, ['sites.name', 'sites.mr_name'], $term, 'sites.meta_data');
+            NameSearch::startsWithFirst($sites, 'sites.name', $term);
         }
 
         if ($request->has('type') && $request->input('type') == 'bus') {
@@ -229,6 +256,43 @@ class SiteController extends BaseController
         $sites = $sites->paginateSafe();
 
         return $this->sendResponse($sites, 'Sites successfully Retrieved...!');
+    }
+
+    /**
+     * POST /api/v2/towns — the towns a business can be registered in (Site::towns),
+     * for the town pickers in the app and on the website.
+     *
+     * Each comes with the taluka it is in, so a village reads "Tarkarli · Malvan",
+     * and with both its names as stored: the website chooses the language in the
+     * browser, so it cannot use the name the account's language picks.
+     */
+    public function towns()
+    {
+        $towns = Site::towns()
+            ->with('site:id,name,mr_name')
+            ->orderBy('name')
+            ->get(['id', 'name', 'mr_name', 'parent_id'])
+            ->map(fn (Site $town) => [
+                'id'      => $town->id,
+                'name'    => $this->clean($town->getRawOriginal('name')),
+                'mr_name' => $this->clean($town->mr_name),
+                'area'    => $this->clean($town->site?->getRawOriginal('name')),
+                'mr_area' => $this->clean($town->site?->mr_name),
+            ]);
+
+        return $this->sendResponse($towns, 'Towns fetched.');
+    }
+
+    /**
+     * A name as typed in by hand, without the spaces around it — some imported
+     * Marathi names end in a no-break space, which PHP's trim() keeps and which
+     * would stop "starts with" matching in the pickers.
+     */
+    private function clean(?string $name): ?string
+    {
+        $name = $name === null ? null : preg_replace('/^[\s\x{00A0}]+|[\s\x{00A0}]+$/u', '', $name);
+
+        return $name === '' ? null : $name;
     }
 
     // ── Site Onboarding (user submits / manages own listings) ────────────────
@@ -299,7 +363,9 @@ class SiteController extends BaseController
             ],
             'categories'   => 'required|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            // The town the business is in, chosen in the form: it is where the
+            // town's page lists it and what its card says it is in.
+            'parent_id'    => ['required', new Town],
             'description'  => 'required|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',
@@ -326,8 +392,11 @@ class SiteController extends BaseController
             return $this->sendError($validator->errors(), '', 422);
         }
 
-        // verification fields are server-controlled — never mass-assigned from the client
-        $input = $request->except(['categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
+        // Only what the business form fills in. Review state, verification,
+        // meta_data (a shared place's community block names whom approval
+        // pays) and the owner are set here or by an admin, never by the
+        // client — see Site::VENDOR_FIELDS.
+        $input = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $input['user_id']           = $userId;
         $input['status']            = false;
         $input['submission_status'] = 'pending';
@@ -460,7 +529,7 @@ class SiteController extends BaseController
             ],
             'categories'   => 'sometimes|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            'parent_id'    => ['sometimes', 'required', new Town],
             'description'  => 'sometimes|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',
@@ -494,8 +563,12 @@ class SiteController extends BaseController
             return $this->sendError('Submission not found or cannot be edited.', '', 404);
         }
 
-        // verification fields are server-controlled — never mass-assigned from the client
-        $input          = $request->except(['id', 'categories', 'reg_type', 'reg_number', 'reg_doc', 'consent', 'verification_status', 'verified_at']);
+        // Only what the business form fills in — see Site::VENDOR_FIELDS. Not
+        // the review state (an edit of a live business goes back to review,
+        // below), not verification, not meta_data (a shared place's community
+        // block names whom approval pays), and not the owner: a business with
+        // none would pass for a shared place.
+        $input          = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $previousStatus = $site->submission_status;
 
         if (in_array($previousStatus, ['rejected', 'approved'])) {

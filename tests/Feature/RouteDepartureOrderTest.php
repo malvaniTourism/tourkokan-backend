@@ -182,4 +182,45 @@ class RouteDepartureOrderTest extends ApiTestCase
 
         $this->assertSame(['Sooner', 'Later'], $names);
     }
+
+    public function test_a_route_arrives_when_its_last_stop_says_not_its_own_end_time(): void
+    {
+        // An overnight bus whose route row says 20:00 but whose last stop is
+        // 05:50, after a middle stop later on the clock than where it ends.
+        $overnight = $this->makeRoute('Overnight', '13:40:00', '13:40:00');
+        RouteStops::where('route_id', $overnight->id)->where('serial_no', 2)
+            ->update(['arr_time' => '23:30:00', 'dept_time' => '23:31:00']);
+        RouteStops::create([
+            'route_id' => $overnight->id, 'site_id' => $this->makeSite('Pune')->id, 'serial_no' => 3,
+            'arr_time' => '05:50:00', 'dept_time' => '05:50:00', 'distance' => 470,
+        ]);
+        // Each route has its own arrival; this one's last stop has only a departure.
+        $this->makeRoute('Daytime', '08:00:00', '08:00:00');
+
+        $rows = collect($this->assertApiSuccess($this->search())->json('data.data'))->keyBy('name');
+
+        $this->assertSame('20:00:00', $rows['Overnight']['end_time']);
+        $this->assertSame('05:50:00', $rows['Overnight']['arrival_time']);
+        $this->assertSame('19:00:00', $rows['Daytime']['arrival_time']);
+    }
+
+    public function test_a_route_whose_last_stop_has_no_time_has_no_arrival(): void
+    {
+        $route = $this->makeRoute('Untimed end', '08:00:00', '08:00:00');
+        RouteStops::where('route_id', $route->id)->where('serial_no', 2)
+            ->update(['arr_time' => '00:00:00', 'dept_time' => '00:00:00']);
+
+        $this->assertNull($this->assertApiSuccess($this->search())->json('data.data.0.arrival_time'));
+    }
+
+    public function test_a_route_with_no_start_time_has_no_arrival_either(): void
+    {
+        // Its stops are timed from midnight by the importer: "00:11" at the
+        // last one is eleven minutes of road, not an arrival at 12:11 AM.
+        $route = $this->makeRoute('No timetable', '00:00:00', '00:00:00');
+        RouteStops::where('route_id', $route->id)->where('serial_no', 2)
+            ->update(['arr_time' => '00:11:00', 'dept_time' => '00:11:00']);
+
+        $this->assertNull($this->assertApiSuccess($this->search())->json('data.data.0.arrival_time'));
+    }
 }

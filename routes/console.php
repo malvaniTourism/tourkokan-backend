@@ -20,3 +20,7 @@ Schedule::command('products:prune-view-events')->weeklyOn(1, '02:00');
 // Guest accounts hold a JWT for a name alone. Hourly, so a guest is locked out within an
 // hour of the 48-hour mark rather than waiting for the next nightly window.
 Schedule::command('users:soft-delete-guests')->hourly();
+
+// Site positions taken from Google Places may be held for 30 days; each is asked again after
+// services.google_places.refresh_days, the stalest first, a few hundred a night. No key: no-op.
+Schedule::command('sites:google-refresh --limit=400')->dailyAt('03:20');

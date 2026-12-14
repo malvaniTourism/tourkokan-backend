@@ -20,7 +20,8 @@ class BrowsePlacesRequest extends CartRequest
         return [
             // The app sends the saved filters, which carry `days`; without them
             // the trip gets the short-trip allowance. See TownLimit.
-            'town_site_ids'   => 'required|array|min:1|max:' . TownLimit::forDays($this->input('days')),
+            // Or, to add to a plan already made, the trip whose towns to use.
+            'town_site_ids'   => 'required_without:trip_id|array|min:1|max:' . TownLimit::forDays($this->input('days')),
             'town_site_ids.*' => 'integer|exists:sites,id',
 
             // No `exists` on the codes, as in QuoteTripRequest: a stale app
@@ -35,13 +36,16 @@ class BrowsePlacesRequest extends CartRequest
             // name only — the descriptions are long and would make a search
             // for "beach" return everything that mentions one.
             'search' => 'nullable|string|max:80',
+
+            'trip_id' => 'nullable|integer',
         ];
     }
 
     public function messages(): array
     {
         return [
-            'town_site_ids.required' => 'Choose a town first.',
+            'town_site_ids.required'         => 'Choose a town first.',
+            'town_site_ids.required_without' => 'Choose a town first.',
             'town_site_ids.max'      => 'For a trip this long, pick up to :max towns.',
         ];
     }

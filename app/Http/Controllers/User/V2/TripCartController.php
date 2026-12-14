@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Http\Controllers\BaseController;
+use App\Http\Middleware\VerifiedEmailMiddleware;
 use App\Http\Requests\Trip\AddToCartRequest;
 use App\Http\Requests\Trip\ClaimTripRequest;
 use App\Http\Requests\Trip\RemoveCustomStopRequest;
@@ -367,6 +368,10 @@ class TripCartController extends BaseController
             // options call, usually — so the number beside "Make my plan"
             // belonged to a different moment.
             'credits'       => $this->credits->available(auth()->user()),
+            // True for an account planFromCart will refuse (a guest), from the
+            // gate's own rule — so this screen can say "sign in to get your
+            // plan" instead of "this plan is free" followed by a refusal.
+            'needs_account' => VerifiedEmailMiddleware::refuses(auth()->user()),
             // Zero almost always. When it is not, the app says so rather than
             // letting a place vanish from the list in silence.
             'unavailable'   => $unavailable,

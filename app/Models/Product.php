@@ -195,8 +195,10 @@ class Product extends Model
             ->whereHas('site', fn($q) => $q
                 ->where('sites.status', true)
                 ->where('sites.submission_status', 'approved'))
-            ->where(fn($q) => $q->whereNull('products.available_from')->orWhere('products.available_from', '<=', now()))
-            ->where(fn($q) => $q->whereNull('products.available_to')->orWhere('products.available_to', '>=', now()));
+            // Both are DATE columns. Comparing the end date with now() as a datetime hid a
+            // listing for all of its last day, so compare calendar dates.
+            ->where(fn($q) => $q->whereNull('products.available_from')->orWhereDate('products.available_from', '<=', today()))
+            ->where(fn($q) => $q->whereNull('products.available_to')->orWhereDate('products.available_to', '>=', today()));
     }
 
     /** Products belonging to a vendor, across all their outlets. */

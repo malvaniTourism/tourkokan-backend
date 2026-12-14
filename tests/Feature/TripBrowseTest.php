@@ -115,6 +115,32 @@ class TripBrowseTest extends ApiTestCase
         $this->assertContains('Devgad Beach', $names->all());
     }
 
+    public function test_each_place_comes_with_what_its_card_shows(): void
+    {
+        // The picking map's card: a photo (the gallery's first, when there is
+        // no main image), the town and the rating.
+        $beach = Site::where('name', 'Tarkarli Beach')->first();
+        $beach->forceFill(['parent_id' => $this->malvan->id])->save();
+        $beach->gallery()->create(['title' => 'Shore', 'path' => 'sites/tarkarli-1.jpg']);
+        $beach->gallery()->create(['title' => 'Boats', 'path' => 'sites/tarkarli-2.jpg']);
+        $beach->rating()->create(['user_id' => $this->traveller->id, 'rate' => 4, 'status' => true]);
+        $beach->rating()->create(['user_id' => $this->traveller->id, 'rate' => 5, 'status' => true]);
+
+        $places = collect($this->assertApiSuccess($this->browse([
+            'town_site_ids'  => [$this->malvan->id],
+            'category_codes' => ['beach', 'fort'],
+        ]))->json('data.places'))->keyBy('name');
+
+        $card = $places['Tarkarli Beach'];
+        $this->assertSame([['path' => 'sites/tarkarli-1.jpg']], $card['gallery']);
+        $this->assertSame('Malvan', $card['town']);
+        $this->assertEquals(4.5, $card['rating_avg_rate']);
+
+        // Nothing made up for a place with no photo, town or rating.
+        $fort = $places['Rajkot Fort'];
+        $this->assertSame([[], null, null], [$fort['gallery'], $fort['town'], $fort['rating_avg_rate']]);
+    }
+
     public function test_browsing_honours_the_interest_filter(): void
     {
         $names = collect(
@@ -336,5 +362,78 @@ class TripBrowseTest extends ApiTestCase
             'trip_id' => $trip->id,
             'filters' => ['radius_km' => 9999],
         ]));
+    }
+
+    // ── No interests chosen ──────────────────────────────────────────────────
+
+    /**
+     * The grampanchayat office, on the town's own pin — the row the step-2
+     * picker for Malvan used to open on when no interest was chosen. Its
+     * parent is not one of the interest parents (ai_configs).
+     */
+    private function office(): Site
+    {
+        $government = Category::create([
+            'name' => 'Government', 'code' => 'government', 'icon' => '', 'status' => true,
+        ]);
+        Category::create([
+            'name' => 'Grampanchayat', 'code' => 'grampanchayat', 'icon' => '',
+            'status' => true, 'parent_id' => $government->id,
+        ]);
+
+        return $this->site('Malvan Grampanchayat', 'grampanchayat', 16.06, 73.47);
+    }
+
+    public function test_with_no_interests_the_picker_offers_places_to_visit_not_offices(): void
+    {
+        $this->office();
+
+        // Exactly what the app sends when the interests question is left blank.
+        $names = collect(
+            $this->assertApiSuccess($this->browse([
+                'town_site_ids'  => [$this->malvan->id],
+                'category_codes' => [],
+            ]))->json('data.places')
+        )->pluck('name')->all();
+
+        $this->assertContains('Tarkarli Beach', $names);
+        $this->assertContains('Rajkot Fort', $names);
+        $this->assertNotContains('Malvan Grampanchayat', $names, 'an office is not a place to visit');
+        // Nor the town itself: a town anchors a trip, it is not a stop on it.
+        $this->assertNotContains('Malvan', $names);
+    }
+
+    public function test_interests_that_were_chosen_are_used_exactly_as_given(): void
+    {
+        $this->office();
+
+        $chosen = fn (array $codes) => collect(
+            $this->assertApiSuccess($this->browse([
+                'town_site_ids'  => [$this->malvan->id],
+                'category_codes' => $codes,
+            ]))->json('data.places')
+        )->pluck('name')->all();
+
+        $beaches = $chosen(['beach']);
+        $this->assertContains('Tarkarli Beach', $beaches);
+        $this->assertNotContains('Rajkot Fort', $beaches);
+        $this->assertNotContains('Malvan Grampanchayat', $beaches);
+
+        // Someone who asks for the office by its code still gets it.
+        $this->assertContains('Malvan Grampanchayat', $chosen(['grampanchayat']));
+    }
+
+    public function test_the_planner_fills_a_no_interest_trip_from_the_same_places(): void
+    {
+        $office = $this->office();
+
+        // The query quote, the form plan and the cart plan all fill from.
+        $ids = app(\App\Services\Trip\CandidateFetcher::class)
+            ->aroundMany(collect([$this->malvan]), [], 40)
+            ->pluck('id')
+            ->all();
+
+        $this->assertNotContains($office->id, $ids);
+        $this->assertContains(Site::where('name', 'Tarkarli Beach')->value('id'), $ids);
     }
 }

@@ -8,8 +8,10 @@ use App\Models\ProductCategory;
 use App\Models\Roles;
 use App\Models\Site;
 use App\Models\UserRoleRequest;
+use App\Rules\Town;
 use App\Services\ProductService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -72,7 +74,7 @@ class VendorOnboardController extends BaseController
             ],
             'categories'   => 'required|array|min:1',
             'categories.*' => 'exists:categories,id',
-            'parent_id'    => 'nullable|exists:sites,id',
+            'parent_id'    => ['required', new Town],  // the town it is in
             'description'  => 'required|string|min:20',
             'tag_line'     => 'nullable|string|max:100',
             'domain_name'  => 'nullable|url|max:255',
@@ -127,10 +129,11 @@ class VendorOnboardController extends BaseController
             }
         }
 
-        $siteInput = $request->except([
-            'categories', 'product', 'consent',
-            'reg_type', 'reg_number', 'reg_doc', 'verification_status', 'verified_at',
-        ]);
+        // Only what the business form fills in, as on addSite — see
+        // Site::VENDOR_FIELDS. Review state, verification, meta_data (a shared
+        // place's community block names whom approval pays) and the owner are
+        // set here, never by the client.
+        $siteInput = Arr::only($validator->validated(), Site::VENDOR_FIELDS);
         $siteInput['user_id']           = $userId;
         $siteInput['status']            = false;
         $siteInput['submission_status'] = 'pending';

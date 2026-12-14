@@ -37,7 +37,7 @@ class ProductAttributeValidator
      * @param  string $prefix  request key the attributes arrive under
      * @return array<string, array>
      */
-    public function rules(array $schema, string $prefix = 'attributes'): array
+    public function rules(array $schema, string $prefix = 'attributes', bool $enforceRequired = true): array
     {
         $rules = [];
 
@@ -45,7 +45,7 @@ class ProductAttributeValidator
             $field = "{$prefix}.{$key}";
             $type  = $spec['type'] ?? 'string';
 
-            $rule = [($spec['required'] ?? false) ? 'required' : 'nullable'];
+            $rule = [($enforceRequired && ($spec['required'] ?? false)) ? 'required' : 'nullable'];
 
             switch ($type) {
                 case 'string':
@@ -90,6 +90,15 @@ class ProductAttributeValidator
                 case 'time':
                     $rule[] = 'date_format:H:i';
                     break;
+
+                // An ordered list of free-text lines the vendor writes themselves: a tour's
+                // day-by-day itinerary, what is and is not included, pickup points. `multi`
+                // cannot hold these because its values must come from fixed options.
+                case 'list':
+                    $rule[] = 'array';
+                    $rule[] = 'max:' . ($spec['max_items'] ?? 30);
+                    $rules["{$field}.*"] = ['string', 'max:' . ($spec['max'] ?? 500)];
+                    break;
             }
 
             $rules[$field] = $rule;
@@ -106,7 +115,7 @@ class ProductAttributeValidator
      *
      * @return array{0: array, 1: array}  [castAttributes, errors]
      */
-    public function validate(ProductCategory $category, array $attributes): array
+    public function validate(ProductCategory $category, array $attributes, bool $enforceRequired = true): array
     {
         $schema = $category->attribute_schema ?? [];
 
@@ -128,7 +137,7 @@ class ProductAttributeValidator
 
         $validator = Validator::make(
             ['attributes' => $attributes],
-            $this->rules($schema),
+            $this->rules($schema, 'attributes', $enforceRequired),
             [],
             $this->attributeLabels($schema)
         );
@@ -178,6 +187,11 @@ class ProductAttributeValidator
                 $errors[] = "Attribute '{$key}' is missing a 'label' — the app renders it as the field name.";
             }
 
+            if ($type === 'list' && isset($spec['max_items'])
+                && (!is_int($spec['max_items']) || $spec['max_items'] < 1)) {
+                $errors[] = "Attribute '{$key}' has an invalid 'max_items' — use a whole number of at least 1.";
+            }
+
             if (in_array($type, ['enum', 'multi'], true)) {
                 if (empty($spec['options']) || !is_array($spec['options'])) {
                     $errors[] = "Attribute '{$key}' is type '{$type}' and must declare a non-empty 'options' array.";
@@ -209,6 +223,22 @@ class ProductAttributeValidator
                 }
             }
 
+            // A list arrives from multipart as a JSON array string, or from a plain textarea
+            // as one line per entry. Products saved before `list` existed hold a single
+            // string (the old free-text itinerary), and read the same way.
+            if ($type === 'list' && is_string($value)) {
+                $decoded = json_decode($value, true);
+                $value   = is_array($decoded) ? $decoded : preg_split('/\r\n|\r|\n/', $value);
+            }
+
+            if ($type === 'list' && is_array($value)) {
+                $attributes[$key] = array_values(array_filter(
+                    array_map(fn ($line) => is_string($line) ? trim($line) : $line, $value),
+                    fn ($line) => $line !== '' && $line !== null
+                ));
+                continue;
+            }
+
             if ($type === 'multi' && is_string($value)) {
                 $decoded = json_decode($value, true);
                 $attributes[$key] = is_array($decoded)
@@ -237,7 +267,7 @@ class ProductAttributeValidator
                 'int'     => (int) $value,
                 'decimal' => (float) $value,
                 'bool'    => filter_var($value, FILTER_VALIDATE_BOOLEAN),
-                'multi'   => array_values((array) $value),
+                'multi', 'list' => array_values((array) $value),
                 default   => $value,
             };
         }

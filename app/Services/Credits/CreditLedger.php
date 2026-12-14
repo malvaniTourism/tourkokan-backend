@@ -28,6 +28,12 @@ class CreditLedger
 
     private ?int $bonusId = null;
 
+    /**
+     * The raw ledger sum: what the spend checks against and what the admin
+     * screens show. Not a number to put in front of a traveller — it reads 0
+     * until the lazy signup grant is made. Traveller-facing `credits` use
+     * `available()`.
+     */
     public function balance(User $user): int
     {
         return (int) Wallet::where('user_id', $user->id)

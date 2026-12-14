@@ -59,6 +59,7 @@ use App\Http\Controllers\User\V2\{
     SubscriptionController,
     VendorController,
     BannerController,
+    CommunityController,
 };
 
 /*
@@ -228,6 +229,8 @@ Route::group(['middleware' => ['premiddleware', 'throttle:auth'], 'prefix' => 'v
 Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], function ($router) {
     Route::post('sites', [SiteController::class, 'sites']);
     Route::post('getSite', [SiteController::class, 'getSite']);
+    // The towns a business can be registered in — the town pickers in the forms.
+    Route::post('towns', [SiteController::class, 'towns']);
 
     Route::post('landingpage', [LandingPageController::class, 'index']);
 
@@ -429,6 +432,18 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     // are standing in the middle of.
     Route::post('trip/myTrips', [TripPlannerController::class, 'myTrips']);
     Route::post('trip/getTrip', [TripPlannerController::class, 'getTrip']);
+    // The traveller's own edits to a plan. Free like the two above — it
+    // reaches no model — and throttled as a write.
+    Route::post('trip/updatePlan', [TripPlannerController::class, 'updatePlan'])
+        ->middleware('throttle:writes');
+    // A day of a plan along the roads, for the trip map. Throttled as a
+    // write: a miss is a paid request to Google (see DayRoute).
+    Route::post('trip/dayRoute', [TripPlannerController::class, 'dayRoute'])
+        ->middleware('throttle:writes');
+    // In-app navigation: the road from where the traveller is to the next
+    // stop. Throttled as a write — a miss is a paid request (DayRoute).
+    Route::post('trip/navRoute', [TripPlannerController::class, 'navRoute'])
+        ->middleware('throttle:writes');
 
     Route::middleware(['vendor', 'throttle:writes'])->group(function () {
         Route::post('addSite', [SiteController::class, 'submitSite'])
@@ -488,6 +503,19 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     // The controller guards it instead — web source header + zero existing sites.
     Route::post('vendorOnboard', [VendorOnboardController::class, 'store'])
         ->middleware('throttle:writes');
+
+    // ── Share your place (community-added public places) ────────────
+    // Any signed-in traveller adds a public place they are standing at, or
+    // confirms one someone else added; guests are refused in the requests
+    // (sign_in_required). Nothing is paid until an admin approves. See
+    // App\Services\Community.
+    Route::post('community/options', [CommunityController::class, 'options']);
+    Route::post('community/nearby', [CommunityController::class, 'nearby']);
+    Route::post('community/submit', [CommunityController::class, 'submit'])
+        ->middleware('throttle:uploads');
+    Route::post('community/confirm', [CommunityController::class, 'confirm'])
+        ->middleware('throttle:writes');
+    Route::post('community/mine', [CommunityController::class, 'mine']);
 });
 
 use Illuminate\Support\Facades\Mail;

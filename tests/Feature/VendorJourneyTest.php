@@ -81,6 +81,7 @@ class VendorJourneyTest extends ApiTestCase
             $this->actingAs($user, 'api')->postJson('/api/v2/addSite', [
                 'name'        => 'Sagar Resort Tarkarli',
                 'categories'  => [$hotelRooms->id],
+                'parent_id'   => $this->town('Tarkarli')->id,
                 'description' => 'A sea-facing resort in Tarkarli with AC and non-AC rooms.',
                 'latitude'    => 16.0512,
                 'longitude'   => 73.4680,

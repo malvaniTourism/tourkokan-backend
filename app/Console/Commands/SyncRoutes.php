@@ -103,6 +103,25 @@ class SyncRoutes extends Command
      * @param  array<int, array<string, string>>  $rows  the CSV rows for this route, in file order
      * @param  array<string, int>  $stats
      */
+    /**
+     * The first value present for a column across a route's rows.
+     *
+     * Duty sheets are written per stop, and clerks fill a column on the row it first
+     * matters and leave it blank afterwards. Reading only row zero throws that away.
+     */
+    private function firstNonBlank(array $rows, string $column): ?string
+    {
+        foreach ($rows as $row) {
+            $value = trim((string) ($row[$column] ?? ''));
+
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return null;
+    }
+
     private function syncRoute(string $routeNo, array $rows, array &$stats): void
     {
         $first = $rows[0];
@@ -120,13 +139,24 @@ class SyncRoutes extends Command
             'start_time'           => $start,
             'end_time'             => $end,
             'total_time'           => $this->duration($start, $end),
-            'working_days'         => $first['frequency'] ?? null,
+            // First non-blank, not simply the first row: duty sheets record the
+            // frequency on some stop rows and leave the rest empty, so $first was often
+            // the one blank row on an otherwise populated route.
+            'working_days'         => $this->firstNonBlank($rows, 'frequency'),
             'distance'             => $this->num($first['distance_km'] ?? $first['dist_km'] ?? null),
             'meta_data'            => $this->tripMeta($first),
         ];
 
         $route = Route::where('route_no', $routeNo)->first();
         if ($route) {
+            // 34 route numbers appear in more than one taluka sheet and 22 of those
+            // carry a frequency in some sheets but not others, so whichever file
+            // imported last decided whether the data survived. A blank must never
+            // displace a value somebody recorded.
+            if (blank($attrs['working_days']) && filled($route->working_days)) {
+                unset($attrs['working_days']);
+            }
+
             $route->fill($attrs)->save();
             $stats['routes_updated']++;
         } else {

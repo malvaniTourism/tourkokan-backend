@@ -3,6 +3,7 @@
 namespace App\Services\Trip;
 
 use App\Models\AiConfig;
+use App\Models\Product;
 use App\Models\Site;
 use Illuminate\Support\Collection;
 
@@ -229,7 +230,9 @@ class ItineraryAssembler
             return $this->fail($dropped, 'picked_place_missing');
         }
 
-        $itinerary = $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds);
+        $itinerary = $this->withPlaceFacts(
+            $this->rehydrate($raw, $clean, $extraSites, $requiredSiteIds)
+        );
 
         // They asked where to sleep and there is nowhere near their towns. A
         // code, not a sentence, so the app says it in the reader's language.
@@ -250,8 +253,12 @@ class ItineraryAssembler
     /**
      * Rebuild the plan from our own rows. The model's ordering and prose are
      * kept; every fact is re-read from the database.
+     *
+     * Public because a traveller's own edits go through it too (TripEditor):
+     * an edited plan is an ordering like the model's, and its stops, legs and
+     * facts are rebuilt the same way.
      */
-    private function rehydrate(
+    public function rehydrate(
         array $raw,
         array $clean,
         $extraSites = null,
@@ -358,6 +365,123 @@ class ItineraryAssembler
                 'is_string'
             )),
         ];
+    }
+
+    /**
+     * What a place card shows that a plan did not carry: the town a place
+     * belongs to, its rating and a photo.
+     *
+     * The app draws each listed stop with the same card its site lists use,
+     * and that card is built around exactly these. Read live, by id, for the
+     * same reason every other fact here is: a rating moves and a photo gets
+     * added after the plan was made. Public because a SAVED plan is stored
+     * without them — `getTrip` runs it on the way out, so trips planned before
+     * this existed show the full card too, and none goes stale.
+     *
+     * The traveller's pasted pins have no row and are left as they are.
+     *
+     * @param  array<string,mixed>  $itinerary
+     * @return array<string,mixed>
+     */
+    /**
+     * Where the place is now. A plan keeps the position each place had when
+     * it was planned; positions are corrected since (and those taken from
+     * Google are asked again every month, see sites:google-refresh), so the
+     * plan's map shows the place's own, never the copy. Nothing when the
+     * place has no position: the plan's copy is better than none.
+     *
+     * @return array{latitude?: string, longitude?: string}
+     */
+    public static function position(Site $site): array
+    {
+        if (!is_numeric($site->latitude) || !is_numeric($site->longitude)
+            || ((float) $site->latitude == 0.0 && (float) $site->longitude == 0.0)) {
+            return [];
+        }
+
+        return ['latitude' => (string) $site->latitude, 'longitude' => (string) $site->longitude];
+    }
+
+    public function withPlaceFacts(array $itinerary): array
+    {
+        $ids = collect($itinerary['days'] ?? [])
+            ->flatMap(fn ($day) => collect($day['stops'] ?? [])->pluck('site.id'))
+            ->map(fn ($id) => (int) $id)
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        if ($ids === []) {
+            return $itinerary;
+        }
+
+        $sites = Site::whereIn('id', $ids)
+            ->with([
+                'site:id,name,mr_name',
+                // Oldest first: the photo a place was listed with, not
+                // whichever upload happens to be newest.
+                'gallery' => fn ($q) => $q->orderBy('id'),
+            ])
+            ->withAvg('rating', 'rate')
+            ->get()
+            ->keyBy('id');
+
+        // The cheapest live room or stay package at each place, so a night's
+        // stay reads "From ₹2,000 / night" — the marketplace listing behind
+        // it, priced the way the listing itself shows it.
+        $stayFrom = Product::live()
+            ->whereIn('products.site_id', $ids)
+            ->whereHas('productCategory', fn ($q) => $q->whereIn(
+                'code', CandidateFetcher::STAY_LISTING_CODES
+            ))
+            ->with('defaultVariant')
+            ->get()
+            ->map(fn (Product $p) => [
+                'site_id' => (int) $p->site_id,
+                'price'   => $p->price,
+                'unit'    => $p->unit ?: 'per_night',
+            ])
+            ->filter(fn ($l) => $l['price'] !== null && (float) $l['price'] > 0)
+            ->sortBy(fn ($l) => (float) $l['price'])
+            ->groupBy('site_id')
+            ->map(fn ($l) => $l->first());
+
+        foreach ($itinerary['days'] as $d => $day) {
+            foreach ($day['stops'] ?? [] as $n => $stop) {
+                $site = $sites->get((int) ($stop['site']['id'] ?? 0));
+
+                if (!$site) {
+                    continue;
+                }
+
+                $photo  = $site->gallery->first();
+                $rating = $site->rating_avg_rate;
+                $from   = $stayFrom->get((int) $site->id);
+
+                $itinerary['days'][$d]['stops'][$n]['site'] = array_merge($stop['site'], self::position($site), [
+                    // Both names, raw, as the stop's own name is sent: the
+                    // accessor would answer in whichever language asked first.
+                    'town'            => $site->site?->getRawOriginal('name'),
+                    'town_mr'         => $site->site?->mr_name ?: null,
+                    // Null, not 0, when nobody has rated it: the card hides a
+                    // missing rating rather than call the place "★ 0".
+                    'rating_avg_rate' => $rating === null ? null : round((float) $rating, 1),
+                    'image'           => $site->image,
+                    // One photo, in the shape the list rows carry, for the
+                    // places listed with a gallery and no main image.
+                    'gallery'         => $photo ? [['path' => $photo->path]] : [],
+                    // Null where nothing is listed, so the card says nothing
+                    // rather than guess a price.
+                    'stay_from'       => $from === null ? null : [
+                        'price' => round((float) $from['price'], 2),
+                        'unit'  => $from['unit'],
+                    ],
+                ]);
+            }
+        }
+
+        return $itinerary;
     }
 
     private function fail(array $dropped, string $reason): array

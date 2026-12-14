@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Models\Comment;
+use App\Models\Site;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use Illuminate\Support\Facades\Auth;
@@ -27,6 +28,12 @@ class CommentController extends BaseController
         }
 
         $data = getData($request->commentable_id, $request->commentable_type);
+
+        // A site's comments only where the site itself may be opened
+        // (Site::visibleTo) — refused as a missing one is, as on getSite.
+        if ($data instanceof Site && !Site::visibleTo(auth()->id())->whereKey($data->getKey())->exists()) {
+            $data = null;
+        }
 
         if (!$data) {
             return $this->sendError($request->commentable_type . ' Not Exist..!', '', 400);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Models\Route;
+use App\Services\RouteJourney;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\RouteStops;
@@ -130,7 +131,20 @@ class RouteController extends BaseController
             'total_time',
             'delayed_time',
             DB::raw('ROUND((SELECT MAX(distance) FROM route_stops WHERE route_id = routes.id), 2) AS distance'),
-            DB::raw('(SELECT COUNT(*) FROM route_stops WHERE route_id = routes.id) AS route_stops_count')
+            DB::raw('(SELECT COUNT(*) FROM route_stops WHERE route_id = routes.id) AS route_stops_count'),
+            // When the bus reaches its last stop, as the route's own page shows
+            // it; null when that stop, or the route itself, has no time. Stop
+            // times are the importer's, spread between the route's start and
+            // end. Where the sheet's timing was impossible (473 km in two hours)
+            // it re-timed the stops at a fallback pace, so the last stop and
+            // end_time disagree there, and a card that showed end_time would
+            // contradict the stop list one tap away. A route with no start time
+            // has stops counted from midnight, which is no arrival at all.
+            DB::raw("(SELECT COALESCE(NULLIF(z.arr_time, '00:00:00'), NULLIF(z.dept_time, '00:00:00'))
+                        FROM route_stops z
+                       WHERE z.route_id = routes.id
+                         AND routes.start_time IS NOT NULL AND routes.start_time <> '00:00:00'
+                       ORDER BY z.serial_no DESC LIMIT 1) AS arrival_time")
         );
 
         // Expand each endpoint to its locality: "Are", "Are School", "Are Mandir" are the same
@@ -179,6 +193,12 @@ class RouteController extends BaseController
         );
 
         $routes = $query->paginateSafe();
+
+        // Where the traveller gets on and off, with the times there: the list
+        // shows that, not the route from its origin. See RouteJourney.
+        if ($request->filled('source_place_id') && $request->filled('destination_place_id')) {
+            app(RouteJourney::class)->attach($routes->getCollection(), $sourceIds, $destIds);
+        }
 
         $request->attributes->set('log_meta_data', [
             'source_id'      => $request->source_place_id ? (int) $request->source_place_id : null,

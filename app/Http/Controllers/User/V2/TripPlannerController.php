@@ -3,18 +3,28 @@
 namespace App\Http\Controllers\User\V2;
 
 use App\Http\Controllers\BaseController;
+use App\Http\Middleware\VerifiedEmailMiddleware;
 use App\Http\Requests\Trip\BrowsePlacesRequest;
+use App\Http\Requests\Trip\DayRouteRequest;
+use App\Http\Requests\Trip\NavRouteRequest;
 use App\Http\Requests\Trip\PlanFromCartRequest;
 use App\Http\Requests\Trip\PlanTripRequest;
 use App\Http\Requests\Trip\QuoteTripRequest;
+use App\Http\Requests\Trip\UpdatePlanRequest;
 use App\Models\AiConfig;
 use App\Models\SavedTrip;
+use App\Models\Site;
+use App\Models\User;
 use App\Services\Credits\CreditLedger;
 use App\Services\Trip\CandidateFetcher;
+use App\Services\Trip\DayRoute;
+use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
+use App\Services\Trip\TripEditor;
 use App\Services\Trip\TripPlanner;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 /**
  * Trip planner — traveller-facing endpoints.
@@ -30,6 +40,8 @@ use Illuminate\Http\Request;
  *
  * `myTrips` and `getTrip` are read-only and spend nothing, so they sit behind
  * `auth:api` alone — a saved trip was already paid for when it was generated.
+ * `updatePlan` is the traveller's own edit of one; it reaches no model and is
+ * free too.
  */
 class TripPlannerController extends BaseController
 {
@@ -45,6 +57,9 @@ class TripPlannerController extends BaseController
         private TripCart $cart,
         private CreditLedger $credits,
         private CandidateFetcher $candidates,
+        private ItineraryAssembler $assembler,
+        private TripEditor $editor,
+        private DayRoute $dayRoute,
     ) {
     }
 
@@ -60,9 +75,16 @@ class TripPlannerController extends BaseController
      */
     public function places(BrowsePlacesRequest $request)
     {
-        $towns = $this->candidates->townsByIds(
-            array_map('intval', (array) $request->input('town_site_ids', []))
-        );
+        $townIds = array_map('intval', (array) $request->input('town_site_ids', []));
+
+        // Adding a place to a plan that has been made: the places around that
+        // trip's own towns, which the app does not hold for a saved trip.
+        if ($townIds === [] && $request->filled('trip_id')) {
+            $trip    = SavedTrip::where('user_id', auth()->id())->find($request->integer('trip_id'));
+            $townIds = $trip ? $this->editor->townIdsFor($trip) : [];
+        }
+
+        $towns = $this->candidates->townsByIds($townIds);
 
         if ($towns->isEmpty()) {
             return $this->sendError(
@@ -72,6 +94,9 @@ class TripPlannerController extends BaseController
             );
         }
 
+        // With no interests named, CandidateFetcher reads that as every kind
+        // of place the form offers as an interest — not every row near the
+        // town, which opened on a page of grampanchayat offices.
         $codes  = array_values(array_filter((array) $request->input('category_codes', [])));
         $radius = (float) ($request->input('radius_km') ?: AiConfig::get('default_radius_km', 40));
 
@@ -150,11 +175,10 @@ class TripPlannerController extends BaseController
                 // a stronger reason than the types are — see childAgeBands().
                 'ages'     => $this->childAgeBands(),
             ],
-            // available(), not balance(): the signup grant is made lazily on
-            // the first generation, so a verified account that has never
-            // planned reads 0 here and is then handed three the moment they
-            // press the button.
-            'credits'   => $this->credits->available($user),
+            'credits'   => $this->creditsFor($user),
+            // True for an account the generate endpoints will refuse — a
+            // guest — so the form can ask them to sign in up front.
+            'needs_account' => VerifiedEmailMiddleware::refuses($user),
 
             // How they get here. `own_vehicle` carries no points because
             // someone driving arrives at the first stop, not at a station.
@@ -214,7 +238,7 @@ class TripPlannerController extends BaseController
             // onward bus and the hour day one can really start.
             'arrival'    => $quote['arrival'],
             'cost'       => 1,
-            'credits'    => $this->credits->balance(auth()->user()),
+            'credits'    => $this->creditsFor(auth()->user()),
         ], $quote['ok'] ? 'Ready to plan.' : $this->message($quote['reason']));
     }
 
@@ -231,14 +255,18 @@ class TripPlannerController extends BaseController
 
         $this->credits->grantSignupCredits($user);
 
-        $result = $this->planner->planFromForm($user, $request->validated());
+        $result = $this->planner->planFromForm(
+            $user,
+            \Illuminate\Support\Arr::except($request->validated(), ['trip_id']),
+            $request->integer('trip_id') ?: null,
+        );
 
         if (!$result['ok']) {
             return $this->sendError(
                 $this->message($result['reason']),
                 [
                     'reason'  => $result['reason'],
-                    'credits' => $this->credits->balance($user),
+                    'credits' => $this->creditsFor($user),
                 ],
                 200
             );
@@ -247,7 +275,7 @@ class TripPlannerController extends BaseController
         return $this->sendResponse([
             'trip_id'   => $result['trip_id'],
             'itinerary' => $result['itinerary'],
-            'credits'   => $this->credits->balance($user),
+            'credits'   => $this->creditsFor($user),
         ], 'Your trip is ready.');
     }
 
@@ -280,7 +308,7 @@ class TripPlannerController extends BaseController
                 $this->message($result['reason']),
                 [
                     'reason'  => $result['reason'],
-                    'credits' => $this->credits->balance($user),
+                    'credits' => $this->creditsFor($user),
                 ],
                 200
             );
@@ -289,7 +317,7 @@ class TripPlannerController extends BaseController
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
             'itinerary' => $result['itinerary'],
-            'credits'   => $this->credits->balance($user),
+            'credits'   => $this->creditsFor($user),
         ], 'Your trip is ready.');
     }
 
@@ -387,6 +415,22 @@ class TripPlannerController extends BaseController
         return $bands;
     }
 
+    /**
+     * The plan count a traveller is shown. Every `credits` this controller
+     * sends goes through here, so no screen can drift back to the raw sum.
+     *
+     * available(), never balance(): the signup grant is made lazily on the
+     * first generation, so balance() reads 0 for a guest and for a verified
+     * account that has never planned, while the review screen (cart,
+     * questionSet) says 3. My Trips said "0 left" beside a review screen that
+     * said "3 left". After a generation the grant exists and the two agree,
+     * so this costs nothing and grants nothing.
+     */
+    private function creditsFor(User $user): int
+    {
+        return $this->credits->available($user);
+    }
+
     /** Copy the app shows for each refusal. */
     private function message(?string $reason): string
     {
@@ -425,9 +469,28 @@ class TripPlannerController extends BaseController
             ->limit(50)
             ->get();
 
+        // Every preview photo and town name on the page in one lookup, not
+        // one per row.
+        $ids = $trips
+            ->flatMap(fn (SavedTrip $t) => array_merge(
+                array_map('intval', array_column($this->previewStops($t), 'id')),
+                array_map('intval', (array) data_get($t->filters, 'town_site_ids', [])),
+            ))
+            ->filter(fn ($id) => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $sites = $ids === []
+            ? collect()
+            : Site::whereIn('id', $ids)
+                ->with(['gallery' => fn ($q) => $q->orderBy('id')])
+                ->get()
+                ->keyBy('id');
+
         return $this->sendResponse([
-            'trips'   => $trips->map(fn (SavedTrip $t) => $this->tripRow($t))->values(),
-            'credits' => $this->credits->balance(auth()->user()),
+            'trips'   => $trips->map(fn (SavedTrip $t) => $this->tripRow($t, $sites))->values(),
+            'credits' => $this->creditsFor(auth()->user()),
         ], 'Saved trips.');
     }
 
@@ -448,9 +511,112 @@ class TripPlannerController extends BaseController
 
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
-            'itinerary' => $trip->itinerary,
-            'credits'   => $this->credits->balance(auth()->user()),
+            // The stored plan, with each place's town, rating and photo read
+            // fresh: trips saved before the app drew stops as site cards have
+            // none of them, and a stored rating would only go stale.
+            'itinerary' => $this->assembler->withPlaceFacts((array) $trip->itinerary),
+            'credits'   => $this->creditsFor(auth()->user()),
         ], 'Saved trip.');
+    }
+
+    /**
+     * Save the traveller's own arrangement of a generated plan: places
+     * reordered, moved between days, removed or added, and times set by hand.
+     *
+     * Answers in the shape `getTrip` does, so the itinerary screen draws the
+     * saved result through the same path. Free — see TripEditor.
+     */
+    public function updatePlan(UpdatePlanRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        $result = $this->editor->update($trip, (array) $request->validated('days'));
+
+        if (!$result['ok']) {
+            return $this->sendError($this->editMessage($result['reason']), ['reason' => $result['reason']], 200);
+        }
+
+        return $this->sendResponse([
+            'trip_id'   => (int) $trip->id,
+            'itinerary' => $this->assembler->withPlaceFacts($result['itinerary']),
+            'credits'   => $this->creditsFor(auth()->user()),
+        ], 'Your changes are saved.');
+    }
+
+    /**
+     * One day of a saved plan as a road route, for the trip map.
+     *
+     * `road` is null when there is nothing to draw along the roads — no
+     * routing key on this server, fewer than two places with a position, or
+     * Google did not answer — and the app then joins the stops with straight
+     * lines. Not an error: the map works either way. Free to the traveller.
+     */
+    public function dayRoute(DayRouteRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        $day = $request->integer('day');
+
+        return $this->sendResponse([
+            'trip_id' => (int) $trip->id,
+            'day'     => $day,
+            'road'    => $this->dayRoute->forDay($trip, $day),
+        ], 'Day route.');
+    }
+
+    /**
+     * The road from where the traveller is to the next place in their plan,
+     * for navigating inside the app. `road` is null when there is none to
+     * draw (see DayRoute::toPlace) and the app draws a straight line.
+     */
+    public function navRoute(NavRouteRequest $request)
+    {
+        $trip = SavedTrip::where('user_id', auth()->id())
+            ->where('id', $request->integer('trip_id'))
+            ->first();
+
+        if (!$trip || $trip->status !== 'generated') {
+            return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        return $this->sendResponse([
+            'trip_id' => (int) $trip->id,
+            'site_id' => $request->integer('site_id'),
+            'road'    => $this->dayRoute->toPlace(
+                $trip,
+                (float) $request->input('latitude'),
+                (float) $request->input('longitude'),
+                $request->integer('site_id'),
+            ),
+        ], 'Route to the next stop.');
+    }
+
+    /** Copy for a refused edit. The app says these in the reader's language. */
+    private function editMessage(?string $reason): string
+    {
+        return match ($reason) {
+            'days_changed'       => 'This plan has a different number of days now. Open it again and redo your changes.',
+            'place_unavailable'  => 'One of the places you added is no longer listed. Take it out and save again.',
+            'already_in_plan'    => 'A place appears twice in your plan. Keep it on one day only.',
+            'empty_day'          => 'Every day needs at least one place.',
+            'day_too_full'       => 'That is too many places for one day. Move some to another day.',
+            'not_a_stay'         => 'Only the places you were staying at can close a day.',
+            'stay_not_last'      => 'Where you sleep has to be the last stop of the day.',
+            'times_out_of_order' => 'Some times overlap. Each place has to start after you leave the one before.',
+            default              => 'We could not save your changes.',
+        };
     }
 
     /**
@@ -461,7 +627,7 @@ class TripPlannerController extends BaseController
      * traveller was given, and it has to keep reading the same after a site is
      * renamed or unpublished.
      */
-    private function tripRow(SavedTrip $trip): array
+    private function tripRow(SavedTrip $trip, ?Collection $sites = null): array
     {
         $itinerary = $trip->itinerary ?? [];
         $days      = $itinerary['days'] ?? [];
@@ -478,6 +644,40 @@ class TripPlannerController extends BaseController
             }
         }
 
+        // The first places, for the picture on the card. Names and kinds as
+        // stored, like the stop names above; the photo read live, because it
+        // is only decoration and one added since the trip was made belongs
+        // on it.
+        $preview = array_map(function (array $site) use ($sites) {
+            $live  = $sites?->get((int) ($site['id'] ?? 0));
+            $photo = $live?->gallery->first();
+
+            return [
+                'name'       => $site['name'] ?? null,
+                'mr_name'    => $site['mr_name'] ?? null,
+                'custom'     => (int) ($site['id'] ?? 0) < 0,
+                'image'      => $live ? $live->image : ($site['image'] ?? null),
+                'gallery'    => $photo ? [['path' => $photo->path]] : [],
+                // Codes only: enough for the app to draw the category's art
+                // where there is no photo.
+                'categories' => array_values(array_map(
+                    fn ($c) => ['code' => $c['code'] ?? null],
+                    (array) ($site['categories'] ?? [])
+                )),
+            ];
+        }, $this->previewStops($trip));
+
+        // The towns they chose, by name, in the order they chose them.
+        $towns = collect((array) data_get($trip->filters, 'town_site_ids', []))
+            ->map(fn ($id) => $sites?->get((int) $id))
+            ->filter()
+            ->map(fn (Site $town) => [
+                'name'    => $town->getRawOriginal('name'),
+                'mr_name' => $town->mr_name ?: null,
+            ])
+            ->values()
+            ->all();
+
         return [
             'id'         => (int) $trip->id,
             'title'      => $trip->title ?: ($itinerary['trip']['title'] ?? 'Your trip'),
@@ -485,6 +685,42 @@ class TripPlannerController extends BaseController
             'stop_count' => $stops,
             'stop_names' => array_slice($names, 0, 3),
             'created_at' => optional($trip->created_at)->toIso8601String(),
+            'towns'      => $towns,
+            'preview'    => $preview,
         ];
+    }
+
+    /**
+     * The first three different places a trip visits, as stored.
+     *
+     * A night's stay is left out: it is where they sleep, not what the trip
+     * is, and a homestay closing every night would fill the picture.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private function previewStops(SavedTrip $trip): array
+    {
+        $seen = [];
+        $out  = [];
+
+        foreach (($trip->itinerary['days'] ?? []) as $day) {
+            foreach ($day['stops'] ?? [] as $stop) {
+                $site = $stop['site'] ?? null;
+                $id   = (int) ($site['id'] ?? 0);
+
+                if (!$site || $id === 0 || !empty($stop['stay']) || isset($seen[$id])) {
+                    continue;
+                }
+
+                $seen[$id] = true;
+                $out[]     = $site;
+
+                if (count($out) === 3) {
+                    return $out;
+                }
+            }
+        }
+
+        return $out;
     }
 }

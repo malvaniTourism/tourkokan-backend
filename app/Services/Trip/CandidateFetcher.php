@@ -17,10 +17,20 @@ use Illuminate\Support\Collection;
 class CandidateFetcher
 {
     /**
+     * Marketplace listings that are a night's stay. They can only be attached
+     * to an accommodation site, so a place carrying one is already in the
+     * stay search — this is what tells the bookable ones apart.
+     */
+    public const STAY_LISTING_CODES = ['room_night', 'stay_package'];
+
+    /**
      * Places near a base point that match the traveller's interests.
      *
-     * @param  array<int,string>  $categoryCodes  category codes; empty = any
+     * @param  array<int,string>  $categoryCodes  category codes; empty = every
+     *                                            interest (see orInterests)
      * @param  array<int,int>     $excludeIds     ids already in the cart
+     * @param  bool               $listedStaysFirst  rank places with a live
+     *                                              stay listing above the rest
      */
     public function nearby(
         float $lat,
@@ -28,9 +38,11 @@ class CandidateFetcher
         array $categoryCodes = [],
         float $radiusKm = 40,
         array $excludeIds = [],
-        ?int $limit = null
+        ?int $limit = null,
+        bool $listedStaysFirst = false
     ): Collection {
         $limit ??= (int) AiConfig::get('candidate_limit', 60);
+        $categoryCodes = $this->orInterests($categoryCodes);
 
         return $this->baseQuery()
             ->when($categoryCodes !== [], fn ($q) => $q->whereHas(
@@ -45,12 +57,65 @@ class CandidateFetcher
                 [$lat, $lng, $lat]
             )
             ->having('distance_km', '<=', $radiusKm)
+            // A place a traveller can actually book — a live room or stay
+            // package from a vendor answering enquiries — before one that is
+            // only on the map. Only asked for by the stay search.
+            ->when($listedStaysFirst, fn ($q) => $q->orderByRaw(
+                'CASE WHEN ' . $this->hasLiveStayListing() . ' THEN 0 ELSE 1 END',
+                self::STAY_LISTING_CODES
+            ))
             // Verified businesses first — this is also where a paid plan's
             // priority placement will hook in, without re-architecting.
             ->orderByRaw("CASE WHEN verification_status = 'verified' THEN 0 ELSE 1 END")
             ->orderBy('distance_km')
             ->limit($limit)
             ->get();
+    }
+
+    /**
+     * The codes to search when the traveller named none: every kind of place
+     * the form offers as an interest (`interestOptions()`).
+     *
+     * "No interests" used to mean "any category", and the heaviest categories
+     * near a town are not places to visit — the grampanchayat office, the
+     * school, the village row itself, all sitting on the taluka centre. So
+     * the step-2 picker for Malvan opened on the Grampanchayat office, and a
+     * plan could send someone to it. Codes the traveller did choose are used
+     * exactly as given.
+     *
+     * Only when no interest is configured at all does this fall back to any
+     * category: an empty planner helps nobody.
+     *
+     * Not memoised: the controllers holding this fetcher can outlive a
+     * request under Octane, and an admin's change to the interest parents
+     * must not wait for a worker restart. aroundMany() resolves it once per
+     * search.
+     *
+     * @param  array<int,string>  $codes
+     * @return array<int,string>
+     */
+    private function orInterests(array $codes): array
+    {
+        return $codes !== [] ? $codes : array_column($this->interestOptions(), 'code');
+    }
+
+    /**
+     * "This site has a live stay listing", as SQL — Product::live() for one
+     * site: approved, not deleted, inside its availability window. The site
+     * itself is already held to approved and on by the destination rule.
+     */
+    private function hasLiveStayListing(): string
+    {
+        $codes = implode(', ', array_fill(0, count(self::STAY_LISTING_CODES), '?'));
+
+        return 'EXISTS (SELECT 1 FROM products p'
+            . ' JOIN product_categories pc ON pc.id = p.product_category_id'
+            . ' WHERE p.site_id = sites.id'
+            . " AND p.status = 'approved'"
+            . ' AND p.deleted_at IS NULL'
+            . " AND pc.code IN ({$codes})"
+            . ' AND (p.available_from IS NULL OR p.available_from <= NOW())'
+            . ' AND (p.available_to IS NULL OR p.available_to >= NOW()))';
     }
 
     /**
@@ -62,7 +127,7 @@ class CandidateFetcher
      * out everything near the second town.
      *
      * @param  Collection<int,Site>  $anchors
-     * @param  array<int,string>     $categoryCodes
+     * @param  array<int,string>     $categoryCodes  empty = every interest
      * @param  array<int,int>        $excludeIds
      * @param  int|null              $limit  overrides the model's candidate
      *                                       budget. Browsing is not bounded by
@@ -76,13 +141,17 @@ class CandidateFetcher
         array $categoryCodes = [],
         float $radiusKm = 40,
         array $excludeIds = [],
-        ?int $limit = null
+        ?int $limit = null,
+        bool $listedStaysFirst = false
     ): Collection {
         $total = $limit ?? (int) AiConfig::get('candidate_limit', 60);
 
         if ($anchors->isEmpty()) {
             return collect();
         }
+
+        // Resolved once here rather than once per town in nearby().
+        $categoryCodes = $this->orInterests($categoryCodes);
 
         // An even share each, so a three-town trip does not arrive as one town
         // with two footnotes.
@@ -101,6 +170,7 @@ class CandidateFetcher
                 $radiusKm,
                 array_merge($excludeIds, $found->pluck('id')->all()),
                 $share,
+                $listedStaysFirst,
             ));
         }
 
@@ -345,6 +415,15 @@ class CandidateFetcher
      */
     public function present(Collection $sites): array
     {
+        // The town and the first photo, for the place card the app draws on
+        // the picking map and in the list: most places have their photos in
+        // the gallery rather than a main image. Loaded once for the lot.
+        (new \Illuminate\Database\Eloquent\Collection($sites->filter(fn ($site) => $site instanceof Site && $site->exists)->all()))
+            ->loadMissing([
+                'site:id,name,mr_name',
+                'gallery' => fn ($q) => $q->orderBy('id'),
+            ]);
+
         return $sites->map(fn ($site) => [
             'id'         => (int) $site->id,
             'name'       => $site->name,
@@ -359,6 +438,17 @@ class CandidateFetcher
             'key'        => $site->custom_key ?? null,
             'image'      => $site->image,
             'logo'       => $site->logo,
+            // The photo a place was listed with when it has no main image,
+            // in the shape the site lists send, and its town in both
+            // languages, raw: the accessor answers in whichever language
+            // asked first. As ItineraryAssembler::withPlaceFacts sends them.
+            'gallery'    => $site->exists && $site->relationLoaded('gallery') && ($photo = $site->gallery->first())
+                ? [['path' => $photo->path]]
+                : [],
+            'town'       => $site->exists && $site->relationLoaded('site') ? $site->site?->getRawOriginal('name') : null,
+            'town_mr'    => $site->exists && $site->relationLoaded('site') ? ($site->site?->mr_name ?: null) : null,
+            // Null, not 0, when nobody has rated it.
+            'rating_avg_rate' => $site->rating_avg_rate === null ? null : round((float) $site->rating_avg_rate, 1),
             'latitude'   => $site->latitude,
             'longitude'  => $site->longitude,
             'verified'   => $site->verification_status === 'verified',

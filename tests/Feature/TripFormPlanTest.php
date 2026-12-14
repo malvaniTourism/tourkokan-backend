@@ -314,6 +314,106 @@ class TripFormPlanTest extends ApiTestCase
         $this->assertSame(0, SavedTrip::count());
     }
 
+    // ── The draft the form was filled on ─────────────────────────────────────
+    //
+    // The app saves the form's answers onto the open draft as they are given.
+    // Planning made a second trip and left that draft holding every answer,
+    // so the next "plan a trip" opened the form already filled in.
+
+    private function draftWithAnswers(?User $owner = null): SavedTrip
+    {
+        return SavedTrip::create([
+            'user_id' => ($owner ?? $this->traveller)->id, 'status' => 'draft', 'days' => 3,
+            'title'   => 'Draft title',
+            'filters' => ['town_site_ids' => [$this->town->id], 'category_codes' => ['beach'], 'trip_type' => 'couple'],
+        ]);
+    }
+
+    private function formAnswers(int $days = 2): array
+    {
+        return ['town_site_ids' => [$this->town->id], 'category_codes' => ['beach'], 'days' => $days];
+    }
+
+    public function test_the_draft_the_form_was_filled_on_becomes_the_trip(): void
+    {
+        $this->beaches(8);
+        $draft = $this->draftWithAnswers();
+
+        $response = $this->assertApiSuccess($this->plan($this->formAnswers() + ['trip_id' => $draft->id]));
+
+        $this->assertSame($draft->id, $response->json('data.trip_id'));
+        $this->assertSame('generated', $draft->fresh()->status);
+        $this->assertSame(2, $draft->fresh()->days, 'with the answers the plan was made from');
+        $this->assertSame('Draft title', $draft->fresh()->title, 'a title already given is kept');
+        $this->assertSame(1, SavedTrip::where('user_id', $this->traveller->id)->count(), 'no second trip');
+    }
+
+    public function test_the_next_trip_starts_from_an_empty_form(): void
+    {
+        $this->beaches(8);
+        $draft = $this->draftWithAnswers();
+        $this->assertApiSuccess($this->plan($this->formAnswers() + ['trip_id' => $draft->id]));
+
+        $cart = $this->assertApiSuccess(
+            $this->actingAs($this->traveller, 'api')->postJson('/api/v2/trip/cart', [])
+        )->json('data');
+
+        $this->assertNotSame($draft->id, $cart['trip_id'], 'a new draft, not the planned one');
+        $this->assertSame('draft', $cart['status']);
+        $this->assertEmpty($cart['filters'] ?? null, 'no answers carried over');
+    }
+
+    public function test_without_a_draft_named_the_plan_is_a_new_trip_as_before(): void
+    {
+        $this->beaches(8);
+        $draft = $this->draftWithAnswers();
+
+        $tripId = $this->assertApiSuccess($this->plan($this->formAnswers()))->json('data.trip_id');
+
+        $this->assertNotSame($draft->id, $tripId);
+        $this->assertSame('draft', $draft->fresh()->status, 'an older app keeps working');
+    }
+
+    public function test_only_the_callers_own_draft_can_become_the_trip(): void
+    {
+        $this->beaches(8);
+        $someoneElses = $this->draftWithAnswers($this->verifiedUser());
+        $generated    = $this->draftWithAnswers();
+        $generated->update(['status' => 'generated']);
+
+        foreach ([$someoneElses, $generated] as $notMine) {
+            $tripId = $this->assertApiSuccess($this->plan($this->formAnswers() + ['trip_id' => $notMine->id]))->json('data.trip_id');
+            $this->assertNotSame($notMine->id, $tripId);
+        }
+
+        $this->assertSame('draft', $someoneElses->fresh()->status, 'left alone');
+        $this->assertSame(['couple'], [$someoneElses->fresh()->filters['trip_type']]);
+    }
+
+    public function test_a_refused_plan_leaves_the_drafts_answers_as_they_were(): void
+    {
+        $this->beaches(8);
+        AiConfig::set('free_plans_on_signup', 0);
+        $poor  = $this->verifiedUser();
+        $draft = $this->draftWithAnswers($poor);
+        $draft->update(['filters' => $draft->filters + ['days' => 3]]);
+
+        $this->assertApiFailure($this->plan($this->formAnswers(3) + ['trip_id' => $draft->id], $poor));
+
+        $this->assertSame(3, $draft->fresh()->filters['days'], 'a retry still plans the days asked for');
+        $this->assertSame('couple', $draft->fresh()->filters['trip_type']);
+    }
+
+    public function test_a_refused_plan_keeps_the_draft(): void
+    {
+        $this->beaches(2);
+        $draft = $this->draftWithAnswers();
+
+        $this->assertApiFailure($this->plan($this->formAnswers(6) + ['trip_id' => $draft->id]));
+
+        $this->assertSame('draft', $draft->fresh()?->status, 'the open cart is never deleted');
+    }
+
     public function test_running_out_of_plans_leaves_no_trip_behind(): void
     {
         $this->beaches(8);
