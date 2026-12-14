@@ -13,7 +13,10 @@ use Illuminate\Support\Facades\File;
  *
  * Only rows whose `accept` column says yes, and that carry a Google place.
  * A row is skipped when the site's position has changed since the sheet was
- * made — someone fixed it meanwhile, and theirs stands.
+ * made — someone fixed it meanwhile, and theirs stands — or when the site
+ * goes by another name than the sheet's: a sheet made on another copy of the
+ * database (local, api-test) can be applied to this one, and an id that is
+ * another place here is left alone.
  *
  * Shows what it would do unless --force. With --force it writes in one
  * transaction, and saves an undo sheet (each site's position before) next to
@@ -38,7 +41,7 @@ class GoogleApplySites extends Command
         }
 
         $rows = $this->read($path);
-        $plan = ['apply' => [], 'not_accepted' => 0, 'no_place' => 0, 'missing' => 0, 'changed_since' => 0];
+        $plan = ['apply' => [], 'not_accepted' => 0, 'no_place' => 0, 'missing' => 0, 'other_name' => 0, 'changed_since' => 0];
 
         foreach ($rows as $row) {
             if (! in_array(strtolower(trim($row['accept'] ?? '')), ['yes', 'y', '1', 'true'], true)) {
@@ -54,6 +57,14 @@ class GoogleApplySites extends Command
                 $plan['missing']++;
                 continue;
             }
+            // The sheet may come from another copy of the database: the same
+            // id there may be another site here. A place with no position on
+            // either side would pass the position check below, so the name
+            // must be the sheet's too.
+            if (! $this->sameName($site, $row)) {
+                $plan['other_name']++;
+                continue;
+            }
             if ($this->changedSince($site, $row)) {
                 $plan['changed_since']++;
                 continue;
@@ -66,6 +77,7 @@ class GoogleApplySites extends Command
             ['Not accepted', $plan['not_accepted']],
             ['Accepted but no Google place', $plan['no_place']],
             ['Site no longer exists', $plan['missing']],
+            ['Site has another name here (left alone)', $plan['other_name']],
             ['Position changed since the sheet (left alone)', $plan['changed_since']],
         ]);
 
@@ -96,6 +108,13 @@ class GoogleApplySites extends Command
         $this->info('Applied ' . count($plan['apply']) . " sites. Their previous positions: {$undoPath}");
 
         return self::SUCCESS;
+    }
+
+    private function sameName(Site $site, array $row): bool
+    {
+        $key = fn (?string $n) => mb_strtolower(trim((string) preg_replace('/\s+/u', ' ', (string) $n)));
+
+        return $key($site->getRawOriginal('name')) === $key($row['name'] ?? '');
     }
 
     private function changedSince(Site $site, array $row): bool

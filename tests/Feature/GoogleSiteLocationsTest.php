@@ -197,6 +197,22 @@ class GoogleSiteLocationsTest extends ApiTestCase
         $this->assertArrayNotHasKey('google', $this->kolamb->fresh()->meta_data ?? []);
     }
 
+    public function test_a_sheet_from_another_database_never_moves_another_place(): void
+    {
+        $this->fakeGoogle();
+        [$path] = $this->match();
+
+        // Here, the stop's id is another stop, also with no position.
+        $this->stop->forceFill(['name' => 'Kolamb Titha'])->save();
+        $this->artisan('sites:google-apply', ['sheet' => $path, '--force' => true])
+            ->expectsOutputToContain('another name here')
+            ->assertSuccessful();
+
+        $this->assertNull($this->stop->fresh()->latitude);
+        $this->assertArrayNotHasKey('google', $this->stop->fresh()->meta_data ?? []);
+        $this->assertEquals(16.042, (float) $this->kolamb->fresh()->latitude, 'the rest of the sheet still applies');
+    }
+
     private function matched(Site $site, string $refreshedAt): Site
     {
         $site->forceFill([
