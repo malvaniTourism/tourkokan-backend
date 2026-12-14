@@ -253,6 +253,9 @@ class LandingPageController extends BaseController
         $cachedData = Cache::get('landing_page_data' . auth()->user()->id . '_' . $request->site_id);
 
         if ($cachedData) {
+            // This platform's newest version, not the cached any-platform
+            // one: an Android release is made required without touching iOS.
+            $cachedData['version'] = AppVersion::latestFor(AppVersion::platformOf($request));
             $cachedData['cities'] = $cities;
             $cachedData['hot_sites'] = $hotSites;
             $cachedData['trending'] = $categorySites;
