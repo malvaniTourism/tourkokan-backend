@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin\V2;
 use App\Models\AppVersion;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use App\Http\Controllers\BaseController as BaseController;
@@ -53,7 +54,9 @@ class AppVersionController extends BaseController
     {
         $validator = Validator::make($request->all(), [
             'platform' => 'required|string',
-            'version_number' => 'required|string|unique:app_versions',
+            // One version per platform: 3.0.0 for Android and 3.0.0 for iOS
+            // are two releases, entered as each store's goes out.
+            'version_number' => ['required', 'string', Rule::unique('app_versions')->where('platform', $request->input('platform'))],
             'release_date' => 'required|date_format:Y-m-d H:i:s',
             'release_notes' => 'nullable|string',
             'update_url' => 'nullable|string',
@@ -104,7 +107,7 @@ class AppVersionController extends BaseController
     {
         $validator = Validator::make($request->all(), [
             'platform' => 'sometimes|required|string',
-            'version_number' => 'sometimes|required|string|unique:app_versions,version_number,' . $request->id,
+            'version_number' => ['sometimes', 'required', 'string', Rule::unique('app_versions')->ignore($request->id)->where('platform', $request->input('platform', AppVersion::find($request->id)?->platform))],
             'release_date' => 'sometimes|required|date_format:Y-m-d H:i:s',
             'release_notes' => 'nullable|string',
             'update_url' => 'nullable|string',
