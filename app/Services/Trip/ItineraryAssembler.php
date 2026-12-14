@@ -383,6 +383,25 @@ class ItineraryAssembler
      * @param  array<string,mixed>  $itinerary
      * @return array<string,mixed>
      */
+    /**
+     * Where the place is now. A plan keeps the position each place had when
+     * it was planned; positions are corrected since (and those taken from
+     * Google are asked again every month, see sites:google-refresh), so the
+     * plan's map shows the place's own, never the copy. Nothing when the
+     * place has no position: the plan's copy is better than none.
+     *
+     * @return array{latitude?: string, longitude?: string}
+     */
+    public static function position(Site $site): array
+    {
+        if (!is_numeric($site->latitude) || !is_numeric($site->longitude)
+            || ((float) $site->latitude == 0.0 && (float) $site->longitude == 0.0)) {
+            return [];
+        }
+
+        return ['latitude' => (string) $site->latitude, 'longitude' => (string) $site->longitude];
+    }
+
     public function withPlaceFacts(array $itinerary): array
     {
         $ids = collect($itinerary['days'] ?? [])
@@ -440,7 +459,7 @@ class ItineraryAssembler
                 $rating = $site->rating_avg_rate;
                 $from   = $stayFrom->get((int) $site->id);
 
-                $itinerary['days'][$d]['stops'][$n]['site'] = array_merge($stop['site'], [
+                $itinerary['days'][$d]['stops'][$n]['site'] = array_merge($stop['site'], self::position($site), [
                     // Both names, raw, as the stop's own name is sent: the
                     // accessor would answer in whichever language asked first.
                     'town'            => $site->site?->getRawOriginal('name'),
