@@ -115,6 +115,32 @@ class TripBrowseTest extends ApiTestCase
         $this->assertContains('Devgad Beach', $names->all());
     }
 
+    public function test_each_place_comes_with_what_its_card_shows(): void
+    {
+        // The picking map's card: a photo (the gallery's first, when there is
+        // no main image), the town and the rating.
+        $beach = Site::where('name', 'Tarkarli Beach')->first();
+        $beach->forceFill(['parent_id' => $this->malvan->id])->save();
+        $beach->gallery()->create(['title' => 'Shore', 'path' => 'sites/tarkarli-1.jpg']);
+        $beach->gallery()->create(['title' => 'Boats', 'path' => 'sites/tarkarli-2.jpg']);
+        $beach->rating()->create(['user_id' => $this->traveller->id, 'rate' => 4, 'status' => true]);
+        $beach->rating()->create(['user_id' => $this->traveller->id, 'rate' => 5, 'status' => true]);
+
+        $places = collect($this->assertApiSuccess($this->browse([
+            'town_site_ids'  => [$this->malvan->id],
+            'category_codes' => ['beach', 'fort'],
+        ]))->json('data.places'))->keyBy('name');
+
+        $card = $places['Tarkarli Beach'];
+        $this->assertSame([['path' => 'sites/tarkarli-1.jpg']], $card['gallery']);
+        $this->assertSame('Malvan', $card['town']);
+        $this->assertEquals(4.5, $card['rating_avg_rate']);
+
+        // Nothing made up for a place with no photo, town or rating.
+        $fort = $places['Rajkot Fort'];
+        $this->assertSame([[], null, null], [$fort['gallery'], $fort['town'], $fort['rating_avg_rate']]);
+    }
+
     public function test_browsing_honours_the_interest_filter(): void
     {
         $names = collect(
