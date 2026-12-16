@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User\V2;
 
 use App\Models\Route;
 use App\Services\RouteJourney;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\RouteStops;
@@ -104,6 +105,9 @@ class RouteController extends BaseController
             'per_page'             => 'sometimes|integer|min:1|max:30',
             'source_place_id'      => 'nullable|required_with:destination_place_id|exists:sites,id',
             'destination_place_id' => 'nullable|required_with:source_place_id|exists:sites,id',
+            // The traveller's own clock, as the landing page takes it. With it
+            // the timetable starts at the next bus instead of at dawn.
+            'datetime'             => 'sometimes|nullable|date_format:Y-m-d H:i:s',
         ]);
 
         if ($validator->fails()) {
@@ -186,13 +190,32 @@ class RouteController extends BaseController
         // unknown time arrives as 00:00:00 as often as NULL — route_stops defaults
         // to it, and routes whose duty sheet had no times import that way — so both
         // are treated as unknown instead of sorting as midnight.
-        $query->orderByRaw(
-            $sourceId
-                ? "source_dept_time IS NULL OR source_dept_time = '00:00:00', source_dept_time ASC, routes.id ASC"
-                : "routes.start_time IS NULL OR routes.start_time = '00:00:00', routes.start_time ASC, routes.id ASC"
-        );
+        $leaves = $sourceId ? 'source_dept_time' : 'routes.start_time';
+        $now    = $request->filled('datetime')
+            ? Carbon::createFromFormat('Y-m-d H:i:s', $request->datetime)->format('H:i:s')
+            : null;
+
+        // Asked with the time: the buses still to leave today come first, then
+        // the ones already gone, which are tomorrow's. Nothing is left out, so
+        // the whole timetable is still there to scroll through. Operating days
+        // are not checked, as on the landing page (see NextDepartures).
+        if ($now !== null) {
+            $query->orderByRaw(
+                "{$leaves} IS NULL OR {$leaves} = '00:00:00', {$leaves} < ?, {$leaves} ASC, routes.id ASC",
+                [$now]
+            );
+        } else {
+            $query->orderByRaw("{$leaves} IS NULL OR {$leaves} = '00:00:00', {$leaves} ASC, routes.id ASC");
+        }
 
         $routes = $query->paginateSafe();
+
+        if ($now !== null) {
+            $routes->getCollection()->each(function ($route) use ($sourceId, $now) {
+                $time = $sourceId ? $route->source_dept_time : $route->getRawOriginal('start_time');
+                $route->setAttribute('tomorrow', $time && $time !== '00:00:00' && $time < $now);
+            });
+        }
 
         // Where the traveller gets on and off, with the times there: the list
         // shows that, not the route from its origin. See RouteJourney.
