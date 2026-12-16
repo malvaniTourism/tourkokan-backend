@@ -4,14 +4,14 @@ One ticket per item from the "Tourkokan Bug + Features" note (tablet Notes, 16 D
 
 Last updated: 17 Dec 2026.
 
-**Statuses:** `Built` = coded and tested on a branch, not yet committed or released · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
+**Statuses:** `Built` = coded, tested and merged into `test`, not yet released · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
 
 **Where the built work lives**
 
 | Repo | Branch | State |
 |---|---|---|
-| `tourkokan-v2` (app) | `feat/map-polish` | uncommitted working copy |
-| `tourkokan-backend` | `fix/note-items` | uncommitted working copy |
+| `tourkokan-v2` (app) | `feat/map-polish` | merged into `test` (17 Dec), not on api-test or in a build yet |
+| `tourkokan-backend` | `fix/note-items` | merged into `test` (17 Dec), not deployed to api-test yet |
 
 ---
 
@@ -100,7 +100,7 @@ Last updated: 17 Dec 2026.
 ## Open from earlier work
 
 ### TK-18 · Release the note fixes — `To do`
-- Commit and merge the two branches above to `test`, deploy the backend to api-test, test, then release to prod and build a new app version.
+- Both branches are merged into `test`. Next: deploy the backend to api-test, test on a device, then release to prod and build a new app version.
 - The tablet has the Play Store app; a test build can only go on after uninstalling it (different signing key).
 
 ### TK-19 · Place positions: review rows — `To do`
