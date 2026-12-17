@@ -595,7 +595,7 @@ class AuthController extends BaseController
      *
      * @return \Illuminate\Http\JsonResponse
      */
-    protected function createNewToken($token, $message, $isGuest = false)
+    protected function createNewToken($token, $message, $isGuest = false, array $extra = [])
     {
         $user = JWTAuth::setToken($token)->authenticate();
         $user->load('roles:id,name,code');
@@ -606,7 +606,7 @@ class AuthController extends BaseController
             'expires_in'   => null,
             'isGuest'      => $isGuest,
             'user'         => $user,
-        ];
+        ] + $extra;
 
         return $this->sendResponse($response, $message);
     }
@@ -800,10 +800,11 @@ class AuthController extends BaseController
                 'language' => 'sometimes|required|in:mr,en',
                 'latitude' => 'sometimes|required_with:longitude',
                 'longitude' => 'sometimes|required_with:latitude',
-                'referral_code' => 'sometimes|nullable|exists:users,uid',
-            ],
-            [
-                'referral_code.exists' => 'Invalid Referral Code...!'
+                // Not `exists`: a wrong code must never stop a sign-in. The app
+                // keeps the code it was given and sends it every time, so
+                // rejecting it locked people out until they cleared the app's
+                // data. Whether it applied is reported in `referral` instead.
+                'referral_code' => 'sometimes|nullable|string|max:64',
             ]
         );
 
@@ -932,8 +933,11 @@ class AuthController extends BaseController
                         }
                     }
 
+                    // A referral only counts for a new account.
                     $token = JWTAuth::fromUser($user);
-                    return $this->createNewToken($token, 'Logged In Successfully!');
+                    return $this->createNewToken($token, 'Logged In Successfully!', false, [
+                        'referral' => $request->filled('referral_code') ? 'not_applicable' : null,
+                    ]);
                 } else {
                     Log::info('[googleAuth] New user — starting registration', ['email' => $googleUser['email']]);
                     $validator = Validator::make(
@@ -975,6 +979,19 @@ class AuthController extends BaseController
                         return $this->sendError('Something went wrong', '', 200);
                     }
 
+                    // Looked up before the account exists, so a wrong code can
+                    // no longer leave a half-made account behind: it used to
+                    // return an error after create(), with no joining bonus.
+                    $referrer = null;
+                    $referral = null;
+                    if ($request->filled('referral_code')) {
+                        $referrer = User::where('uid', $request['referral_code'])->first();
+                        $referral = $referrer ? 'applied' : 'not_found';
+                        if (!$referrer) {
+                            Log::info('[googleAuth] Referral code not found; signing up without it', ['referral_code' => $request['referral_code']]);
+                        }
+                    }
+
                     $user = User::create($input);
                     // Not fillable, so it cannot ride along in create($input).
                     $user->forceFill(['email_verified_at' => Carbon::now()])->save();
@@ -982,23 +999,14 @@ class AuthController extends BaseController
 
                     Log::info('[googleAuth] New user created', ['user_id' => $user->id]);
 
-                    $referrer = [];
+                    $referralBonus = $referrer ? BonusTypes::where(['code' => 'referral_bonus_coins'])->first() : null;
+                    if ($referrer && !$referralBonus) {
+                        // The account exists by now; a missing bonus type is ours
+                        // to fix, not a reason to fail the sign-up.
+                        Log::error('[googleAuth] "referral_bonus_coins" bonus type not found; referral not credited');
+                    }
 
-                    if (isValidReturn($request, 'referral_code')) {
-                        $referrer = User::where('uid', $request['referral_code'])->first();
-
-                        if (!$referrer) {
-                            Log::warning('[googleAuth] Invalid referral code', ['referral_code' => $request['referral_code']]);
-                            return $this->sendError('Invalid Referral Code...!', '', 200);
-                        }
-
-                        $referralBonus = BonusTypes::where(['code' => 'referral_bonus_coins'])->first();
-
-                        if (!$referralBonus) {
-                            Log::error('[googleAuth] "referral_bonus_coins" bonus type not found');
-                            return $this->sendError('Something went wrong', '', 200);
-                        }
-        
+                    if ($referrer && $referralBonus) {
                         $referrerWallet = new Wallet([
                             'user_id' => $referrer->id,
                             'bonus_id' => $referralBonus->id,
@@ -1015,7 +1023,7 @@ class AuthController extends BaseController
                         'bonus_id' => $joiningBonus->id,
                         'amount' => $joiningBonus->amount,
                         'description' => "Joining bonus on successfull registration",
-                        'referrer_id' => isValidReturn($referrer, 'id')
+                        'referrer_id' => $referrer?->id,
                     ]);
         
                     $user->wallets()->save($newUserWallet);
@@ -1041,7 +1049,9 @@ class AuthController extends BaseController
                     Log::info('[googleAuth] Registration completed', ['user_id' => $user->id]);
 
                     $token = JWTAuth::fromUser($user);
-                    return $this->createNewToken($token, 'Account Created Successfully!');
+                    return $this->createNewToken($token, 'Account Created Successfully!', false, [
+                        'referral' => $referral,
+                    ]);
                 }
             } catch (\Throwable $th) {
                 Log::error('[googleAuth] Exception during auth', [
