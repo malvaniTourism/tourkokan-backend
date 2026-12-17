@@ -169,6 +169,12 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(5)->by($request->user()?->id ?: $request->ip());
         });
 
+        // The public places list (websites and their builds, search engines):
+        // 30/min per IP. A full website build reads about 10 pages.
+        RateLimiter::for('public', function (Request $request) {
+            return Limit::perMinute(30)->by($request->ip());
+        });
+
         // Model observers
         Event::observe(EventObserver::class);
 

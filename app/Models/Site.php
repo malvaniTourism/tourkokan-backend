@@ -389,4 +389,10 @@ class Site extends Model
     {
         return $this->morphMany(Gallery::class, 'galleryable');
     }
+
+    /** The town or taluka a place sits under. */
+    public function parentSite()
+    {
+        return $this->belongsTo(Site::class, 'parent_id');
+    }
 }
