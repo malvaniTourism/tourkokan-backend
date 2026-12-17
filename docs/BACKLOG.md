@@ -150,9 +150,12 @@ Last updated: 17 Dec 2026.
 - The test site sends `X-Robots-Tag: noindex` on every page (`SITE_NOINDEX=1` in `deploy:test`), so it never competes with tourkokan.com.
 - Prod had no test places at release. Any place approved on prod gets a public page at the next website deploy, so keep test entries off prod.
 
-### TK-29 · Search Console and Cloudflare redirects — `To do` (you)
-- Add tourkokan.com to Google Search Console, submit `https://tourkokan.com/sitemap.xml`, request indexing for the homepage and Destinations.
-- Cloudflare: turn on "Always use HTTPS" and redirect `www.tourkokan.com` to `tourkokan.com`.
+### TK-29 · Search Console, Cloudflare redirects and tourkonkan.com — `In progress` (you)
+- Done 2026-12-17: Search Console verified, sitemap submitted (Success, 912 pages), indexing requested for the homepage, Destinations, key places and `/konkan-tour`.
+- To do: Cloudflare "Always use HTTPS", and a 301 from `www.tourkokan.com` to `tourkokan.com` (both still answer 200).
+- To do: buy `tourkonkan.com`; in Cloudflare, 301 it and `www.` to `https://tourkokan.com` with the path kept. No copy of the site on it, no "Change of address".
+- In a week: read Indexing → Pages for anything not indexed.
+- Also live: `/konkan-tour`, a free plan-your-own guide (2/3/5-day routes; says Tourkokan sells no tours), and the site's other names Tour Kokan, TourKokan, Tour Konkan, TourKonkan.
 
 ### TK-30 · Place content — `To do`
 - Only 3 places have a photo; many descriptions are one line (the district's reads "this is disctrict known tal kokan"). Photos and a few real sentences per place are what make the pages rank.
