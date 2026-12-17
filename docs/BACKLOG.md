@@ -133,24 +133,29 @@ Last updated: 17 Dec 2026.
 
 ## Website search (SEO)
 
-### TK-26 · Homepage wording, share image, structured data, sitemap — `Built` (website `feat/seo`)
+### TK-26 · Homepage wording, share image, structured data, sitemap — `Live` (website `master` 7f86667, tourkokan.com 2026-12-17)
 - Title and description now say Konkan, Sindhudurg, Malvan, Tarkarli; the hero says "Magic of Konkan", not "Tourkokan coast".
 - Organization, WebSite and app structured data in the page HTML (was added after load, so crawlers never saw it), with `tour_kokan` on Instagram and Facebook and the real Play Store id (`com.tourkokan`).
 - `og-image.png` existed nowhere (404): a 1200×630 share image is added.
 - Footer and Contact link to `tour_kokan`.
 
-### TK-27 · Public places API — `Built` (backend `feat/public-places`)
+### TK-27 · Public places API — `Live` (backend `master` c48b02b, api.tourkokan.com 2026-12-17)
 - `GET /api/v2/publicPlaces?per_page=500&page=N`, no sign-in, 30 a minute per IP. Approved places only, no bus stops, public fields only.
 
-### TK-28 · A page for every place, built at deploy — `Built` (website `feat/seo`)
+### TK-28 · A page for every place, built at deploy — `Live` (901 place pages on tourkokan.com 2026-12-17)
 - `scripts/fetch-places.mjs` saves the list before each build; each place gets its own page, title, description and structured data; Destinations links to every place; the sitemap lists about 900 places.
 - Served from Workers static assets (`open-next.config.ts`); the deploy scripts now run `populateCache` before `wrangler deploy`.
 - A place added after a deploy opens the old browser-loaded page until the next deploy. **Redeploy the website after adding places.**
 - Gram panchayats, the district entry and places with a description under 40 characters get a page but stay out of Google.
+- The test site sends `X-Robots-Tag: noindex` on every page (`SITE_NOINDEX=1` in `deploy:test`), so it never competes with tourkokan.com.
+- Prod had no test places at release. Any place approved on prod gets a public page at the next website deploy, so keep test entries off prod.
 
-### TK-29 · Search Console and Cloudflare redirects — `To do` (you)
-- Add tourkokan.com to Google Search Console, submit `https://tourkokan.com/sitemap.xml`, request indexing for the homepage and Destinations.
-- Cloudflare: turn on "Always use HTTPS" and redirect `www.tourkokan.com` to `tourkokan.com`.
+### TK-29 · Search Console, Cloudflare redirects and tourkonkan.com — `In progress` (you)
+- Done 2026-12-17: Search Console verified, sitemap submitted (Success, 912 pages), indexing requested for the homepage, Destinations, key places and `/konkan-tour`.
+- To do: Cloudflare "Always use HTTPS", and a 301 from `www.tourkokan.com` to `tourkokan.com` (both still answer 200).
+- To do: buy `tourkonkan.com`; in Cloudflare, 301 it and `www.` to `https://tourkokan.com` with the path kept. No copy of the site on it, no "Change of address".
+- In a week: read Indexing → Pages for anything not indexed.
+- Also live: `/konkan-tour`, a free plan-your-own guide (2/3/5-day routes; says Tourkokan sells no tours), and the site's other names Tour Kokan, TourKokan, Tour Konkan, TourKonkan.
 
 ### TK-30 · Place content — `To do`
 - Only 3 places have a photo; many descriptions are one line (the district's reads "this is disctrict known tal kokan"). Photos and a few real sentences per place are what make the pages rank.
