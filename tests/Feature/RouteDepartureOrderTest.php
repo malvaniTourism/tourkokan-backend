@@ -223,4 +223,52 @@ class RouteDepartureOrderTest extends ApiTestCase
 
         $this->assertNull($this->assertApiSuccess($this->search())->json('data.data.0.arrival_time'));
     }
+
+    /** Sent the traveller's time, the list starts at the next bus; the ones gone are tomorrow's. */
+    public function test_with_the_time_the_next_bus_leads_and_the_ones_gone_follow_as_tomorrow(): void
+    {
+        $this->makeRoute('Gone at 07:00',   '06:00:00', '07:00:00');
+        $this->makeRoute('Next at 15:30',   '05:00:00', '15:30:00');
+        $this->makeRoute('Later at 18:00',  '09:00:00', '18:00:00');
+        $this->makeRoute('No time at stop', '08:00:00', '00:00:00');
+
+        $rows = collect($this->assertApiSuccess($this->search([
+            'source_place_id'      => $this->source->id,
+            'destination_place_id' => $this->destination->id,
+            'datetime'             => '2026-12-17 15:00:00',
+        ]))->json('data.data'));
+
+        $this->assertSame(
+            ['Next at 15:30', 'Later at 18:00', 'Gone at 07:00', 'No time at stop'],
+            $rows->pluck('name')->all()
+        );
+        $this->assertSame([false, false, true, false], $rows->pluck('tomorrow')->all());
+    }
+
+    public function test_with_the_time_and_no_stop_picked_it_goes_by_when_each_route_starts(): void
+    {
+        $this->makeRoute('Starts 06:00', '06:00:00', '20:00:00');
+        $this->makeRoute('Starts 16:00', '16:00:00', '08:00:00');
+
+        $rows = collect($this->assertApiSuccess($this->search([
+            'datetime' => '2026-12-17 12:00:00',
+        ]))->json('data.data'));
+
+        $this->assertSame(['Starts 16:00', 'Starts 06:00'], $rows->pluck('name')->all());
+        $this->assertSame([false, true], $rows->pluck('tomorrow')->all());
+    }
+
+    public function test_without_the_time_nothing_is_marked_tomorrow(): void
+    {
+        $this->makeRoute('Early bus', '05:00:00', '05:10:00');
+
+        $row = $this->assertApiSuccess($this->search())->json('data.data.0');
+
+        $this->assertArrayNotHasKey('tomorrow', $row);
+    }
+
+    public function test_a_time_in_another_shape_is_refused(): void
+    {
+        $this->search(['datetime' => 'now'])->assertJsonPath('success', false);
+    }
 }

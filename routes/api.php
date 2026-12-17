@@ -55,6 +55,7 @@ use App\Http\Controllers\User\V2\{
     ProductCategoryController,
     ProductController,
     CatalogController,
+    PublicPlaceController,
     VendorAnalyticsController,
     SubscriptionController,
     VendorController,
@@ -204,6 +205,8 @@ Route::group(['middleware' => 'premiddleware', 'prefix' => 'v2'], function ($rou
     Route::post('addGuestQuery', [ContactController::class, 'addQuery'])->middleware('throttle:queries');
     Route::post('deleteMyAccount', [AuthController::class, 'deleteMyAccount']);
     Route::post('eventTypeDD', [EventTypeController::class, 'index']);
+    // Places anyone may read, for the website's pages and search engines.
+    Route::get('publicPlaces', [PublicPlaceController::class, 'index'])->middleware('throttle:public');
     Route::get('advertisingPackages', function () {
         $packages = \App\Models\BannerPackage::where('is_active', true)->orderBy('price')->get();
         return response()->json(['success' => true, 'data' => $packages]);
