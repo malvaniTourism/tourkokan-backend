@@ -130,3 +130,28 @@ Last updated: 17 Dec 2026.
 - Upgrade the Google Cloud free trial before it ends, or the API calls stop.
 - Remove `excels/match-full-4.csv` from the backend repo: a local sheet with Google coordinates that fits neither server.
 - Android 3.0.0 is on the Play Store. Once it is live for everyone, add `android / 3.0.0` under App versions in the admin panel to make the update required; add `ios / 3.0.0` when the iPhone build is out.
+
+## Website search (SEO)
+
+### TK-26 · Homepage wording, share image, structured data, sitemap — `Built` (website `feat/seo`)
+- Title and description now say Konkan, Sindhudurg, Malvan, Tarkarli; the hero says "Magic of Konkan", not "Tourkokan coast".
+- Organization, WebSite and app structured data in the page HTML (was added after load, so crawlers never saw it), with `tour_kokan` on Instagram and Facebook and the real Play Store id (`com.tourkokan`).
+- `og-image.png` existed nowhere (404): a 1200×630 share image is added.
+- Footer and Contact link to `tour_kokan`.
+
+### TK-27 · Public places API — `Built` (backend `feat/public-places`)
+- `GET /api/v2/publicPlaces?per_page=500&page=N`, no sign-in, 30 a minute per IP. Approved places only, no bus stops, public fields only.
+
+### TK-28 · A page for every place, built at deploy — `Built` (website `feat/seo`)
+- `scripts/fetch-places.mjs` saves the list before each build; each place gets its own page, title, description and structured data; Destinations links to every place; the sitemap lists about 900 places.
+- Served from Workers static assets (`open-next.config.ts`); the deploy scripts now run `populateCache` before `wrangler deploy`.
+- A place added after a deploy opens the old browser-loaded page until the next deploy. **Redeploy the website after adding places.**
+- Gram panchayats, the district entry and places with a description under 40 characters get a page but stay out of Google.
+
+### TK-29 · Search Console and Cloudflare redirects — `To do` (you)
+- Add tourkokan.com to Google Search Console, submit `https://tourkokan.com/sitemap.xml`, request indexing for the homepage and Destinations.
+- Cloudflare: turn on "Always use HTTPS" and redirect `www.tourkokan.com` to `tourkokan.com`.
+
+### TK-30 · Place content — `To do`
+- Only 3 places have a photo; many descriptions are one line (the district's reads "this is disctrict known tal kokan"). Photos and a few real sentences per place are what make the pages rank.
+- The homepage shows "4.8 Rating" and "10K+ Downloads": change them to the real Play Store figures if they differ.

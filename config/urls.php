@@ -17,6 +17,7 @@ return [
         'deleteMyAccount',
         'googleAuth',
         'advertisingPackages',
-        'eventTypeDD'
+        'eventTypeDD',
+        'publicPlaces',
     ]
 ];
