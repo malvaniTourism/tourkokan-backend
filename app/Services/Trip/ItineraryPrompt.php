@@ -48,6 +48,8 @@ class ItineraryPrompt
             '',
             'Rules:',
             "- Use ONLY site_id values from the places given. Never invent one.",
+            '- site_id is for the "stops" lists only. Never write a site_id or any',
+            '  other id in the title, summary, themes or notes: name the place.',
             '- Every place under "picked" must appear somewhere in the plan.',
             // Said explicitly because the only other mention of "suggested"
             // is the rule forbidding the summary from naming it. Given a list
@@ -83,6 +85,10 @@ class ItineraryPrompt
             '- "towns" are where the traveller chose to base the trip. Give every town at',
             '  least one stop in or near it; towns may share a day. Name only these towns',
             '  in the title.',
+            // The order is worked out from where they arrive; the days are put
+            // back into it afterwards, so following it is what keeps the plan.
+            '- When the towns carry "order", plan them in that order: day 1 in or near',
+            '  town 1, and later days move on to the next town rather than back.',
             '',
             // Told outright because a list of homestays mixed into "suggested"
             // was read as more places to visit, and no plan ever slept anywhere.

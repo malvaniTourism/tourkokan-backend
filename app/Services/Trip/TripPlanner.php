@@ -34,6 +34,7 @@ class TripPlanner
         private TripCart $cart,
         private ItineraryCache $cache,
         private SpendGuard $spend,
+        private TownOrder $townOrder,
     ) {
     }
 
@@ -172,6 +173,9 @@ class TripPlanner
             'ok'         => $set['ok'],
             'reason'     => $set['reason'],
             'candidates' => $set['total'],
+            // The search stops at candidate_limit, so a count that reached it
+            // means "at least this many", and the app says "60+".
+            'capped'     => $set['total'] >= (int) AiConfig::get('candidate_limit', 60),
             'needed'     => $set['needed'],
             'days'       => $set['days'],
             'towns'      => $set['anchors']->pluck('name')->all(),
@@ -545,6 +549,8 @@ class TripPlanner
                 'reaches'        => [],
                 'onward'         => null,
                 'last_day_ends_by' => $filters['departure_at'] ?? null,
+                // Where the trip starts from, so the towns can be put in order.
+                'position'       => $point ? $this->townOrder->positionOf($point) : null,
             ];
         }
 
@@ -577,6 +583,7 @@ class TripPlanner
             'reaches'        => $reaches,
             'onward'         => $onward,
             'last_day_ends_by' => $filters['departure_at'] ?? null,
+            'position'       => $this->townOrder->positionOf($point),
         ];
     }
 
@@ -638,13 +645,32 @@ class TripPlanner
         ?Collection $stays = null,
         ?Collection $towns = null,
     ): array {
-        $pickedRows    = $this->candidates->project($picked);
-        $suggestedRows = $this->candidates->project($suggested);
+        $pickedRows = $this->candidates->project($picked);
 
         // null: they did not ask where to sleep. []: they asked, and nowhere
         // is near enough — the assembler says so on the plan.
         $stayIds = $stays?->pluck('id')->map(fn ($v) => (int) $v)->values()->all();
         $towns   = $towns ?? collect();
+
+        // Arriving somewhere we can place, the towns go nearest-first from
+        // there: the prompt states the order as a rule and the assembler puts
+        // the finished days back into it, so a trip arriving at Kankavli no
+        // longer opens in Devgad.
+        $townsInOrder = $this->townsInOrder($arrival, $towns);
+        if ($townsInOrder) {
+            $towns = $this->townOrder->order($arrival['position'], $towns);
+
+            // And what lies on the road between them, so a day moving from
+            // one town to the next can stop on the way rather than double back.
+            $suggested = collect($suggested)->concat($this->candidates->alongTheWay(
+                $towns,
+                (array) data_get($filters, 'category_codes', []),
+                (float) AiConfig::get('on_the_way_km', 12),
+                collect($picked)->concat($suggested)->pluck('id')->all(),
+            ))->values();
+        }
+
+        $suggestedRows = $this->candidates->project($suggested);
 
         // ONE resolution per generation. Everything below — the prompt that
         // states the range, the assembler that enforces it, the stand-in
@@ -665,11 +691,11 @@ class TripPlanner
             pacing: $pacing,
             group: Pacing::groupFor($filters),
             // Names and a pin, nothing else: enough to group a day around.
-            towns: $towns->map(fn ($town) => [
+            towns: $towns->values()->map(fn ($town, $i) => [
                 'name' => $town->getRawOriginal('name'),
                 'lat'  => (float) $town->latitude,
                 'lng'  => (float) $town->longitude,
-            ])->values()->all(),
+            ] + ($townsInOrder ? ['order' => $i + 1] : []))->all(),
             stays: $stays === null ? null : $this->candidates->project($stays),
         );
 
@@ -767,6 +793,7 @@ class TripPlanner
             pacing: $pacing,
             stayIds: $stayIds,
             towns: $towns,
+            townsInOrder: $townsInOrder,
         );
 
         $row = $this->write($log + [
@@ -799,6 +826,15 @@ class TripPlanner
             'reason'    => null,
             'log_id'    => $row?->id,
         ];
+    }
+
+    /**
+     * Whether the towns get a set order: more than one, and a start to
+     * measure from. Without an arrival they stay in the order chosen.
+     */
+    private function townsInOrder(?array $arrival, Collection $towns): bool
+    {
+        return $towns->count() > 1 && !empty($arrival['position']);
     }
 
     /**
@@ -852,6 +888,7 @@ class TripPlanner
             pacing: $pacing,
             stayIds: $stayIds,
             towns: $towns,
+            townsInOrder: $this->townsInOrder($arrival, $towns ?? collect()),
         );
 
         if (!$result['ok']) {

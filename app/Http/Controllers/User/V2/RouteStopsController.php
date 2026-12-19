@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\User\V2;
 
+use App\Models\Route;
 use App\Models\RouteStops;
+use App\Models\Site;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use Illuminate\Support\Facades\Validator;
@@ -28,6 +30,29 @@ class RouteStopsController extends BaseController
             ->orderBy('serial_no')
             ->get();
 
-        return $this->sendResponse($stops, 'Route stops successfully retrieved.');
+        return $this->sendResponse($stops, 'Route stops successfully retrieved.', true, [
+            'depot' => $this->depot(Route::find($request->route_id)),
+        ]);
+    }
+
+    /**
+     * The MSRTC depot that runs the route, for "Call the depot". Null when the
+     * route is not linked (routes:link-depots) or the depot site is gone.
+     * phone is null until an official number is entered in the
+     * admin panel; the app shows the button only when there is one.
+     */
+    private function depot(?Route $route): ?array
+    {
+        $site = $route?->depotSiteId() ? Site::find($route->depotSiteId()) : null;
+        if (! $site) {
+            return null;
+        }
+
+        return [
+            'id' => $site->id,
+            'name' => $site->getRawOriginal('name'),
+            'mr_name' => $site->mr_name,
+            'phone' => $site->phone ?: null,
+        ];
     }
 }

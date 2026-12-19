@@ -397,6 +397,21 @@ class TripTownsAndStaysTest extends ApiTestCase
         $this->assertSame([$nearer->id, $listed->id], $fetch(false));
     }
 
+    public function test_a_quiet_town_does_not_lower_the_count(): void
+    {
+        $this->beachesNear($this->malvan, 10, 'Malvan');
+        // About 60 km inland: out of Malvan's radius, with one place of its own.
+        $amboli = $this->site('Amboli', 'city', 15.96, 74.00);
+        $this->beachesNear($amboli, 1, 'Amboli');
+
+        $count = fn ($towns) => app(CandidateFetcher::class)
+            ->aroundMany(collect($towns), ['beach'], 40, [], 8)->count();
+
+        $this->assertSame(8, $count([$this->malvan]));
+        // Was 5: Amboli took half the 8 and could fill only one.
+        $this->assertSame(8, $count([$this->malvan, $amboli]));
+    }
+
     public function test_a_stay_with_a_listing_shows_what_a_night_costs(): void
     {
         $this->beachesNear($this->malvan, 8, 'Malvan');
