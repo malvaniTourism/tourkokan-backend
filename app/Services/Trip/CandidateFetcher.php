@@ -153,28 +153,113 @@ class CandidateFetcher
         // Resolved once here rather than once per town in nearby().
         $categoryCodes = $this->orInterests($categoryCodes);
 
+        $located = $anchors->filter(fn ($a) => $a->latitude !== null && $a->longitude !== null)->values();
+        if ($located->isEmpty()) {
+            return collect();
+        }
+
         // An even share each, so a three-town trip does not arrive as one town
         // with two footnotes.
-        $share = max(1, (int) ceil($total / $anchors->count()));
+        $share = max(1, (int) ceil($total / $located->count()));
         $found = collect();
+        $search = fn (Site $anchor, int $limit, Collection $found) => $this->nearby(
+            (float) $anchor->latitude,
+            (float) $anchor->longitude,
+            $categoryCodes,
+            $radiusKm,
+            array_merge($excludeIds, $found->pluck('id')->all()),
+            $limit,
+            $listedStaysFirst,
+        );
 
-        foreach ($anchors as $anchor) {
-            if ($anchor->latitude === null || $anchor->longitude === null) {
-                continue;
+        foreach ($located as $anchor) {
+            $found = $found->concat($search($anchor, $share, $found));
+        }
+
+        // What a quiet town could not use goes to the others. Without this,
+        // adding a town with few places made the count go DOWN: its share was
+        // taken from the busy towns and then left empty.
+        foreach ($located as $anchor) {
+            if ($found->count() >= $total) {
+                break;
             }
-
-            $found = $found->concat($this->nearby(
-                (float) $anchor->latitude,
-                (float) $anchor->longitude,
-                $categoryCodes,
-                $radiusKm,
-                array_merge($excludeIds, $found->pluck('id')->all()),
-                $share,
-                $listedStaysFirst,
-            ));
+            $found = $found->concat($search($anchor, $total - $found->count(), $found));
         }
 
         return $found->take($total)->values();
+    }
+
+    /**
+     * Places on the way between towns visited one after another.
+     *
+     * The search around each town finds what is near it; a beach 10 km off
+     * the road halfway between two towns can be too far from both to make
+     * either town's share. This looks along each stretch instead, keeping
+     * only places within $withinKm of the straight line between the towns.
+     *
+     * @param  Collection<int,Site>  $towns  in the order they are visited
+     * @param  array<int,string>     $categoryCodes
+     * @param  array<int,int>        $excludeIds
+     */
+    public function alongTheWay(
+        Collection $towns,
+        array $categoryCodes = [],
+        float $withinKm = 12,
+        array $excludeIds = [],
+        int $limit = 8
+    ): Collection {
+        $towns = $towns
+            ->filter(fn ($t) => $t->latitude !== null && $t->longitude !== null)
+            ->values();
+        $found = collect();
+
+        for ($i = 0; $i < $towns->count() - 1 && $found->count() < $limit; $i++) {
+            $a = [(float) $towns[$i]->latitude, (float) $towns[$i]->longitude];
+            $b = [(float) $towns[$i + 1]->latitude, (float) $towns[$i + 1]->longitude];
+            $half = TownOrder::km($a[0], $a[1], $b[0], $b[1]) / 2;
+
+            // Next-door towns have no "way" between them worth searching.
+            if ($half < $withinKm) {
+                continue;
+            }
+
+            $near = $this->nearby(
+                ($a[0] + $b[0]) / 2,
+                ($a[1] + $b[1]) / 2,
+                $categoryCodes,
+                $half + $withinKm,
+                array_merge($excludeIds, $found->pluck('id')->all()),
+                200,
+            )->filter(fn ($site) => self::offLine(
+                [(float) $site->latitude, (float) $site->longitude], $a, $b
+            ) <= $withinKm);
+
+            $found = $found->concat($near->take($limit - $found->count()));
+        }
+
+        return $found->values();
+    }
+
+    /**
+     * Km from a point to the straight line between two others, on a flat
+     * map: plenty for a district, where the error is metres.
+     *
+     * @param  array{0: float, 1: float}  $p
+     * @param  array{0: float, 1: float}  $a
+     * @param  array{0: float, 1: float}  $b
+     */
+    private static function offLine(array $p, array $a, array $b): float
+    {
+        $kx = 111.32 * cos(deg2rad(($a[0] + $b[0]) / 2));
+        $ky = 110.57;
+
+        [$px, $py] = [($p[1] - $a[1]) * $kx, ($p[0] - $a[0]) * $ky];
+        [$bx, $by] = [($b[1] - $a[1]) * $kx, ($b[0] - $a[0]) * $ky];
+
+        $len = $bx * $bx + $by * $by;
+        $t   = $len > 0 ? max(0, min(1, ($px * $bx + $py * $by) / $len)) : 0;
+
+        return hypot($px - $t * $bx, $py - $t * $by);
     }
 
     /**
@@ -452,6 +537,10 @@ class CandidateFetcher
             'latitude'   => $site->latitude,
             'longitude'  => $site->longitude,
             'verified'   => $site->verification_status === 'verified',
+            // For the Call and WhatsApp buttons on a shortlisted place, read
+            // live like a stop's. A pasted pin has neither.
+            'phone'      => $site->phone ?: null,
+            'whatsapp'   => $site->whatsapp ?: null,
             // Both names, as the site itself and `interestOptions()` already
             // send them. `$c->name` resolves through Category's accessor,
             // which needs a language this request does not carry — so a

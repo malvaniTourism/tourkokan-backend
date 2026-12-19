@@ -21,6 +21,7 @@ use App\Services\Trip\DayRoute;
 use App\Services\Trip\ItineraryAssembler;
 use App\Services\Trip\TownLimit;
 use App\Services\Trip\TripCart;
+use App\Services\Trip\OwnTrip;
 use App\Services\Trip\TripEditor;
 use App\Services\Trip\TripPlanner;
 use Illuminate\Http\Request;
@@ -231,6 +232,7 @@ class TripPlannerController extends BaseController
             'can_plan'   => $quote['ok'],
             'reason'     => $quote['reason'],
             'candidates' => $quote['candidates'],
+            'capped'     => $quote['capped'],
             'needed'     => $quote['needed'],
             'days'       => $quote['days'],
             'towns'      => $quote['towns'],
@@ -511,6 +513,8 @@ class TripPlannerController extends BaseController
 
         return $this->sendResponse([
             'trip_id'   => (int) $trip->id,
+            // A trip the traveller built by hand opens in its own editor.
+            'self_built' => OwnTrip::isSelfBuilt($trip),
             // The stored plan, with each place's town, rating and photo read
             // fresh: trips saved before the app drew stops as site cards have
             // none of them, and a stored rating would only go stale.
@@ -534,6 +538,12 @@ class TripPlannerController extends BaseController
 
         if (!$trip || $trip->status !== 'generated') {
             return $this->sendError('That trip is no longer available.', ['reason' => 'trip_not_found'], 200);
+        }
+
+        // A hand-built trip has empty days and no times, which this editor
+        // refuses; it is saved through trip/saveOwn instead.
+        if (OwnTrip::isSelfBuilt($trip)) {
+            return $this->sendError('Open this trip from My trips to change it.', ['reason' => 'self_built'], 200);
         }
 
         $result = $this->editor->update($trip, (array) $request->validated('days'));
@@ -681,6 +691,8 @@ class TripPlannerController extends BaseController
         return [
             'id'         => (int) $trip->id,
             'title'      => $trip->title ?: ($itinerary['trip']['title'] ?? 'Your trip'),
+            // "Built by you" on the card, and which screen opens it.
+            'self_built' => OwnTrip::isSelfBuilt($trip),
             'days'       => (int) $trip->days,
             'stop_count' => $stops,
             'stop_names' => array_slice($names, 0, 3),

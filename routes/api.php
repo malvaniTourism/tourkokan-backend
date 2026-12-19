@@ -44,6 +44,7 @@ use App\Http\Controllers\User\V2\{
     EventGalleryController,
     SiteGalleryController,
     TripCartController,
+    OwnTripController,
     TripPlannerController,
     EventInteractionController,
     NotificationController,
@@ -52,6 +53,7 @@ use App\Http\Controllers\User\V2\{
     UserRoleRequestController,
     VendorOnboardController,
     RouteStopsController,
+    TimetableController,
     ProductCategoryController,
     ProductController,
     CatalogController,
@@ -245,6 +247,9 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
     Route::post('routes', [RouteController::class, 'routes']);
     Route::post('getRouteStops', [RouteStopsController::class, 'getRouteStops']);
     Route::post('downloadRoute', [RouteController::class, 'downloadRoute']);
+    // The whole timetable for the phone to search offline (TK-11).
+    Route::post('timetableVersion', [TimetableController::class, 'version']);
+    Route::post('timetable', [TimetableController::class, 'export']);
 
     Route::post('favourites', [FavouriteController::class, 'index']);
     Route::post('addDeleteFavourite', [FavouriteController::class, 'addDeleteFavourite']);
@@ -427,6 +432,17 @@ Route::group(['middleware' => ['auth:api', 'premiddleware'], 'prefix' => 'v2'], 
         Route::post('trip/planFromCart', [TripPlannerController::class, 'planFromCart']);
         Route::post('trip/plan', [TripPlannerController::class, 'plan']);
     });
+
+    // ── Build my own trip ───────────────────────────────────────────
+    // The traveller's own days from their shortlist. No model is asked and no
+    // plan is spent, so these are free and carry only the write throttle.
+    Route::post('trip/startOwn', [OwnTripController::class, 'start'])
+        ->middleware('throttle:writes');
+    Route::post('trip/getOwn', [OwnTripController::class, 'show']);
+    Route::post('trip/saveOwn', [OwnTripController::class, 'save'])
+        ->middleware('throttle:writes');
+    Route::post('trip/markContacted', [OwnTripController::class, 'contacted'])
+        ->middleware('throttle:writes');
 
     // ── Saved trips ─────────────────────────────────────────────────
     // Read-only and free. Deliberately NOT behind verified.email: the trip

@@ -60,6 +60,11 @@ class ItineraryAssembler
          * @var Collection<int,Site>|null
          */
         ?Collection $towns = null,
+        /**
+         * The towns are in the order the trip should follow (worked out from
+         * where they arrive), so the days are put back into that order.
+         */
+        bool $townsInOrder = false,
     ): array {
         // Handed in by the planner, which gave the prompt the same object.
         // Reading the config here instead is how the enforcer and the
@@ -147,6 +152,12 @@ class ItineraryAssembler
         // caller returns the credit rather than showing a two-stop "3-day trip".
         if ($clean === []) {
             return $this->fail($dropped, 'no_valid_stops');
+        }
+
+        // The model is told the town order; this is what holds it to it. Done
+        // before the arrival shift, so day one is the day in the first town.
+        if ($townsInOrder && $towns !== null && $towns->count() > 1) {
+            [$clean, $nights] = $this->inTownOrder($clean, $nights, $towns, $extraSites);
         }
 
         // A traveller still on a train at 17:54 cannot make two stops that
@@ -303,7 +314,7 @@ class ItineraryAssembler
                 $stops[]   = [
                     'arrive' => $stop['arrive'],
                     'depart' => $stop['depart'],
-                    'note'   => $stop['note'],
+                    'note'   => $this->prose($stop['note'], $sites),
                     // Where they sleep that night, so the app can say so.
                     'stay'   => (bool) ($stop['stay'] ?? false),
                     'site'   => [
@@ -345,7 +356,7 @@ class ItineraryAssembler
 
             $days[] = [
                 'day'   => $day['day'],
-                'theme' => $day['theme'],
+                'theme' => $this->prose($day['theme'], $sites),
                 'stops' => $stops,
                 // Travel is resolved here, from route_stops — the model was
                 // never asked for a bus time and never gets to state one.
@@ -355,14 +366,14 @@ class ItineraryAssembler
 
         return [
             'trip' => [
-                'title'   => (string) ($raw['trip']['title'] ?? 'Your trip'),
-                'summary' => (string) ($raw['trip']['summary'] ?? ''),
+                'title'   => $this->prose($raw['trip']['title'] ?? 'Your trip', $sites),
+                'summary' => $this->prose($raw['trip']['summary'] ?? '', $sites),
                 'days'    => count($days),
             ],
             'days'     => $days,
-            'warnings' => array_values(array_filter(
-                (array) ($raw['warnings'] ?? []),
-                'is_string'
+            'warnings' => array_values(array_map(
+                fn ($w) => $this->prose($w, $sites),
+                array_filter((array) ($raw['warnings'] ?? []), 'is_string')
             )),
         ];
     }
@@ -916,6 +927,139 @@ class ItineraryAssembler
     }
 
     /**
+     * The days, reordered to follow the towns.
+     *
+     * Each day belongs to the town most of its stops are nearest; a day
+     * nowhere measurable stays after the day before it. The sort is stable,
+     * so two days in one town keep the model's order. A night moves with its
+     * day: the stay was chosen for where that day ends.
+     *
+     * @param  array<int,array<string,mixed>>  $clean
+     * @param  array<int,array<string,mixed>>  $nights
+     * @param  Collection<int,Site>            $towns  in the order to follow
+     * @return array{0: array<int,array<string,mixed>>, 1: array<int,array<string,mixed>>}
+     */
+    private function inTownOrder(array $clean, array $nights, Collection $towns, $extraSites = null): array
+    {
+        $towns = $towns->values();
+        $ids   = collect($clean)->flatMap(fn ($d) => array_column($d['stops'], 'site_id'))->all();
+
+        $coords = Site::whereIn('id', $ids)->get(['id', 'latitude', 'longitude'])->keyBy('id');
+        if ($extraSites) {
+            foreach ($extraSites as $extra) {
+                $coords->put((int) $extra->id, $extra);
+            }
+        }
+
+        $rankOf = function (int $siteId) use ($coords, $towns): ?int {
+            $site = $coords->get($siteId);
+
+            if (!$site || $site->latitude === null || $site->longitude === null) {
+                return null;
+            }
+
+            $best   = null;
+            $bestKm = INF;
+
+            foreach ($towns as $rank => $town) {
+                if ($town->latitude === null || $town->longitude === null) {
+                    continue;
+                }
+
+                $km = $this->km(
+                    (float) $site->latitude, (float) $site->longitude,
+                    (float) $town->latitude, (float) $town->longitude,
+                );
+
+                if ($km < $bestKm) {
+                    $bestKm = $km;
+                    $best   = $rank;
+                }
+            }
+
+            return $best;
+        };
+
+        $ranks = [];
+        $last  = 0;
+
+        foreach ($clean as $i => $day) {
+            $clean[$i]['stops'] = $this->stopsInTownOrder($day['stops'], $rankOf);
+            $votes = [];
+
+            foreach ($day['stops'] as $stop) {
+                $rank = $rankOf((int) $stop['site_id']);
+                if ($rank !== null) {
+                    $votes[$rank] = ($votes[$rank] ?? 0) + 1;
+                }
+            }
+
+            if ($votes !== []) {
+                // Most stops wins; a tie goes to the earlier town.
+                $top  = max($votes);
+                $last = min(array_keys(array_filter($votes, fn ($v) => $v === $top)));
+            }
+
+            $ranks[$i] = $last;
+        }
+
+        $order = array_keys($clean);
+        usort($order, fn ($a, $b) => [$ranks[$a], $a] <=> [$ranks[$b], $b]);
+
+        $sorted = [];
+        $moved  = [];
+
+        foreach ($order as $new => $old) {
+            $sorted[$new]        = $clean[$old];
+            $sorted[$new]['day'] = $new + 1;
+
+            if (isset($nights[$old])) {
+                $moved[$new] = $nights[$old];
+            }
+        }
+
+        return [$sorted, $moved];
+    }
+
+    /**
+     * A day that spans two towns starts in the earlier one.
+     *
+     * Only the places move: each keeps the time slot of the position it
+     * lands in, so the day's clock still runs forwards. A place nowhere
+     * measurable stays with the one before it.
+     *
+     * @param  array<int,array<string,mixed>>  $stops
+     * @return array<int,array<string,mixed>>
+     */
+    private function stopsInTownOrder(array $stops, callable $rankOf): array
+    {
+        $ranks = [];
+        $last  = 0;
+
+        foreach ($stops as $i => $stop) {
+            $last      = $rankOf((int) $stop['site_id']) ?? $last;
+            $ranks[$i] = $last;
+        }
+
+        $order = array_keys($stops);
+        usort($order, fn ($a, $b) => [$ranks[$a], $a] <=> [$ranks[$b], $b]);
+
+        if ($order === array_keys($stops)) {
+            return $stops;
+        }
+
+        $sorted = [];
+        foreach ($order as $slot => $from) {
+            $sorted[] = array_merge($stops[$from], [
+                'arrive' => $stops[$slot]['arrive'],
+                'depart' => $stops[$slot]['depart'],
+            ]);
+        }
+
+        return $sorted;
+    }
+
+    /**
      * The spare place closest to where the day currently ends.
      *
      * Without coordinates on either side there is nothing to compare, so the
@@ -979,6 +1123,37 @@ class ItineraryAssembler
         return $total >= 24 * 60
             ? null
             : sprintf('%02d:%02d', intdiv($total, 60), $total % 60);
+    }
+
+    /**
+     * The model's prose with its ids taken out. It is given every place with a
+     * site_id and now and then writes one into the text — "Stop site_id -1 is
+     * your homestay" reached travellers. An id after a name, "Sindhudurg Fort
+     * (site_id 98)", is dropped; one standing in for a name becomes the name,
+     * or nothing when the place is unknown.
+     *
+     * @param  Collection<int,Site>  $sites
+     */
+    private function prose(mixed $text, Collection $sites): string
+    {
+        $text = (string) $text;
+        if (!preg_match('/site[\s_-]?ids?/i', $text)) {
+            return $text;
+        }
+
+        $id = '(?:stop\s+)?site[\s_-]?ids?\s*[:#=]?\s*(-?\d+)';
+        $text = preg_replace('/\s*[(\[]\s*' . $id . '\s*[)\]]/i', '', $text);
+        $text = preg_replace_callback(
+            '/\b' . $id . '\b/i',
+            function ($m) use ($sites) {
+                $site = $sites->get((int) $m[1]);
+
+                return $site ? (string) $site->getRawOriginal('name') : '';
+            },
+            $text
+        );
+
+        return trim(preg_replace(['/\s{2,}/', '/\s+([,.;:!?])/'], [' ', '$1'], $text));
     }
 
     private function time(?string $value): ?string

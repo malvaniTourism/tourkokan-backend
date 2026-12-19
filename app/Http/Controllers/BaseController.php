@@ -7,7 +7,11 @@ use Illuminate\Http\Request;
 
 class BaseController extends Controller
 {
-    public function sendResponse($result, $message, $status = true)
+    /**
+     * `$extra` adds keys beside `data`, for callers that need to say more
+     * without changing the shape of `data` that clients already read.
+     */
+    public function sendResponse($result, $message, $status = true, array $extra = [])
     {
         $version  = request()->attributes->get('app_version');
         $language = request()->attributes->get('language', 'en');
@@ -25,7 +29,7 @@ class BaseController extends Controller
             'success'  => $status,
             'message'  => $message,
             'data'     => $result,
-        ], 200);
+        ] + $extra, 200);
     }
 
     public function sendError($error, $errorMessages = [], $code = 400)

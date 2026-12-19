@@ -219,8 +219,11 @@ class TripEditor
             return $chosen;
         }
 
+        // A hand-built trip may have no days filled in yet; its shortlist
+        // (the cart rows) says where it is just as well.
         $placeIds = collect((array) ($trip->itinerary['days'] ?? []))
             ->flatMap(fn ($day) => array_column(array_column((array) ($day['stops'] ?? []), 'site'), 'id'))
+            ->concat($trip->favourites()->pluck('favouritable_id'))
             ->map(fn ($id) => (int) $id)
             ->filter(fn ($id) => $id > 0)
             ->unique()

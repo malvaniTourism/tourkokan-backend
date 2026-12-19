@@ -89,4 +89,26 @@ class Route extends Model
     {
         return $this->belongsTo(BusType::class);
     }
+
+    /**
+     * meta_data as an array. The timetable import saved it as JSON inside a
+     * JSON string, so the cast hands back a string for those rows.
+     */
+    public function meta(): array
+    {
+        $meta = $this->meta_data;
+        if (is_string($meta)) {
+            $meta = json_decode($meta, true);
+        }
+
+        return is_array($meta) ? $meta : [];
+    }
+
+    /** The MSRTC depot that runs this route (routes:link-depots), or null. */
+    public function depotSiteId(): ?int
+    {
+        $id = $this->meta()['depot_site_id'] ?? null;
+
+        return is_numeric($id) ? (int) $id : null;
+    }
 }
