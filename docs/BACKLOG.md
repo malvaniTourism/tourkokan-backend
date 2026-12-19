@@ -2,9 +2,9 @@
 
 One ticket per item from the "Tourkokan Bug + Features" note (tablet Notes, 16 Dec 2026), plus work left open from earlier sessions. Update a ticket's status here when it moves.
 
-Last updated: 17 Dec 2026.
+Last updated: 19 Dec 2026.
 
-**Statuses:** `Built` = coded, tested and merged into `test`, not yet released · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
+**Statuses:** `Later` = agreed, after the current work · `Not now` = parked · `Built` = coded, tested and merged into `test`, not yet released · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
 
 **Where the built work lives**
 
@@ -15,6 +15,36 @@ Last updated: 17 Dec 2026.
 
 ---
 
+## Order of work (set 19 Dec 2026)
+
+Smallest first. One ticket at a time: build, test, merge into `test`, then the next.
+
+**Now**
+1. **TK-06 · Sign-in lasts a week**: renewal built 19 Dec on `feat/token-renewal`; you check `JWT_TTL` on both servers.
+2. **TK-21 · Sharing and referral gaps**: a–c built 19 Dec; d waits on your Apple team ID.
+   - a. Dead city links; events and About share a real link (small).
+   - b. Onboarding no longer overwrites a stored referral code with its empty field; email sign-up sends the code (small).
+   - c. Read the Play install referrer so a code survives installing from the invite page (no new library needed).
+   - d. iPhone links: Apple association file on the website. Waits on your Apple team ID.
+3. **TK-33 · Contact the depot from a route**. About 2 days. The button shows once you enter the depot numbers.
+4. **TK-32 · Build my own trip, no AI**. About 1½–2 weeks.
+
+**Waiting on your look**
+- **TK-02 · Loading skeletons**: two sample screens shown 19 Dec (place page, bus routes). Roll out to the rest once you approve the look. Several days.
+
+**Later, in this order**
+5. **TK-08 · Trip planner follows real routes** (before TK-07).
+6. **TK-07 · Login redesign, guest first.**
+7. **TK-09 · Home search as an AI chat filter.**
+8. **TK-11 · MSRTC timetable on the device.**
+9. **TK-15 · Maps show places only**: needs more discussion first.
+10. **TK-19 + TK-20 · Place and bus stop positions**: the last backend task.
+11. **TK-18 · Release**: last.
+
+**Not now:** TK-25 housekeeping, TK-30 place content. **Removed:** TK-16, TK-17.
+
+---
+
 ## From the note
 
 ### TK-01 · Share a place with a link — `Built`
@@ -22,7 +52,7 @@ Last updated: 17 Dec 2026.
 - **Where:** app (`placeLinks.js`, `deepLinks.js`, `SiteDetailPage.js`, Android manifest).
 - **Left out, see TK-21:** city pages and cards, events, the About screen, iPhone.
 
-### TK-02 · Loading skeletons across the app — `To do`
+### TK-02 · Loading skeletons across the app — `Waiting on your look` (samples shown 19 Dec)
 - **Note item 2.** About 20 screens have skeletons in several styles; 62 screen files still use spinners.
 - **Plan:** one shared shimmer component with presets (list row, card, place page, trip day). Show the look on two screens first, then roll out: Home, lists, place page, trip screens.
 - **Size:** large (several days).
@@ -38,19 +68,22 @@ Last updated: 17 Dec 2026.
 ### TK-05 · Satellite button without the shadow — `Built`
 - **Note item 5.** Shadow removed, thin outline instead.
 
-### TK-06 · Sign-in lasts a week — `Built` (needs a server step)
+### TK-06 · Sign-in lasts a week — `Built` (branches `feat/token-renewal`, not merged; needs a server step)
 - **Note item 6, "Automatic logout".** Likely cause: the sign-in token's default life was 60 minutes, and the app signs out on the first refused request because it never renews the token.
 - **Done:** the backend default is now 7 days (`JWT_TTL=10080`), renewable for 30 days (`JWT_REFRESH_TTL=43200`); both are in `env.example`.
 - **Server step:** on api-test and prod, check `.env`. If `JWT_TTL` is set there it overrides the default, so set it to `10080`, then `config:cache` and restart Octane.
 - **Side effect:** the admin panel uses the same setting, so admin sign-ins also last a week.
-- **Not done:** silent renewal in the app (the backend's `refresh` endpoint exists and is unused). With it, an active user would never be signed out.
+- **Silent renewal (19 Dec, `feat/token-renewal` in backend and app):**
+  - Backend: `auth/refresh` now accepts a token that has run out (it sat behind the same check as every request, so it never could). Still refused after 30 days, when blacklisted, or with no token. Old token keeps working 30 s after renewal (`JWT_BLACKLIST_GRACE_PERIOD`, default now 30). Tests: `TokenRefreshTest`.
+  - App: renews when the app opens or comes back to the front and the token is 3+ days old; a request refused with 401 renews once (shared by requests refused together) and is sent again. Only a refused renewal signs out; no network keeps the session. Tests: `__tests__/tokenRenewal.test.js`.
+  - Result: anyone who opens the app at least once a month stays signed in.
 - **Not confirmed:** nobody has watched a sign-out happen; the token life on the servers has not been read.
 
-### TK-07 · Login redesign: guest first — `Kept aside`
+### TK-07 · Login redesign: guest first — `Later`
 - **Note item 7.** Open the app as a guest by default, as the website does; ask for Google sign-in only at major features; MSRTC timetable open to everyone.
 - **Size:** large. It changes the app's entry flow and which screens ask for sign-in.
 
-### TK-08 · Trip planner follows real routes and starts where the traveller starts — `Kept aside`
+### TK-08 · Trip planner follows real routes and starts where the traveller starts — `Later`
 - **Note item 8.** Plan along bus routes between places; allow a nearby town (10–15 km) when it is on the way; a trip arriving at Kankavli began at Devgad.
 - **Why it is not small:** the order of days and towns is chosen by the AI model. The only instruction about the start is a soft one ("nearest the arrival first"), and arrival points (stations, depots) carry no coordinates, so the model has nothing to measure "nearest" with.
 - **Plan:**
@@ -60,7 +93,7 @@ Last updated: 17 Dec 2026.
   4. Try it with real plans on api-test; the model's obedience cannot be unit-tested.
 - **Size:** medium to large. Step 2 alone is small but cannot be checked without paid model runs.
 
-### TK-09 · Home search as an AI chat filter — `Kept aside`
+### TK-09 · Home search as an AI chat filter — `Later`
 - **Note item 9.** The note itself says it would do the same as the trip planner. Needs a decision on what it adds before any work.
 
 ### TK-10 · Bus routes list starts at the current time — `Built`
@@ -69,7 +102,7 @@ Last updated: 17 Dec 2026.
 - **Compatibility:** without `datetime` the list is ordered as before, so the website and older app versions are unaffected.
 - **Deploy order:** backend first. The new app against an old backend simply gets the old order.
 
-### TK-11 · MSRTC timetable on the device — `Kept aside`
+### TK-11 · MSRTC timetable on the device — `Later`
 - **Note item 11.** Keep the timetable in SQLite on the phone so it works offline.
 - **Needs:** a compact timetable export from the backend, a version number so the app knows when to re-download, and local search by stop.
 - **Size:** large.
@@ -84,16 +117,8 @@ Last updated: 17 Dec 2026.
 ### TK-14 · Home bus timetable icon — `Built`
 - **Note item 14.** The "Next buses" board on Home carries the old bus picture again in place of the plain bus glyph.
 
-### TK-15 · Maps show places only, routes in Google Maps — `Kept aside`
+### TK-15 · Maps show places only, routes in Google Maps — `Later`
 - **Note, "Optional ignored" 1.** Drop the in-app road lines and send travellers to Google Maps for directions. Would remove the Google Routes calls (free at today's volume).
-
-### TK-16 · "New designs are not UI friendly" — `Needs decision`
-- **Note, "Optional ignored" 2.** Needs specifics: which screens, and what feels wrong. Screenshots would help most.
-
-### TK-17 · Paid trip plans — `Needs decision`
-- **Note, "Business earning".** Trips are already limited by credits (3 free on sign-up; one plan costs under ₹1 to generate; edits use no AI).
-- **Suggested:** 2 free trips (a settings change), edits stay free, packs such as 1 for ₹29, 3 for ₹69, 10 for ₹199.
-- **Main work:** Google Play Billing in the app with server-side purchase checks (about 1–2 weeks), Apple In-App Purchase after (about 1 week).
 
 ---
 
@@ -111,24 +136,30 @@ Last updated: 17 Dec 2026.
 - About 4,200 stops on api-test and 2,660 on prod have no position; some routes link to a same-named village in another taluka (Thakurwadi, Bhandarwada, Tembwadi, Wargaon, Pimpalwadi).
 - **Plan:** place each stop between its route neighbours; re-link stops to the right village.
 
-### TK-21 · Sharing and referral gaps — `Needs decision`
-- City page and city cards share a dead link; events and the About screen share no link.
-- Referral code is lost when a new user installs from the invite page (the app never reads the Play install referrer), when onboarding saves its empty field over a stored code, and on email sign-up.
-- iPhone opens links in the website: needs an Apple association file on the site and the Apple team ID.
+### TK-21 · Sharing and referral gaps — `Built` a–c (app `feat/token-renewal`, not merged); d waits on your Apple team ID
+- **a. Share links (19 Dec):** town page and town cards share the town's own link (`/destinations/{id}`; the old `awesomeapp://` link went nowhere, and the town page's Share failed outright on an undefined name). Events share `/events/{slug}`; About shares `/download`. Checked on the emulator: About's share ends with the link.
+- **b. Referral code kept (19 Dec):** the intro screen no longer saves an untouched empty field over a code a link parked; email sign-up starts its field with the parked code and clears it once the account is made. Email sign-up called a `validateReferral` that did not exist, so any code broke its form check; now defined.
+- **c. Code survives install (19 Dec):** on first launch the app reads the Play install referrer (`code=…`, which the website's invite page already sends) through `react-native-device-info`, already in the app; no new library. A code from a link or typed wins. Only testable with a Play-installed build.
+- **d. iPhone links:** Apple association file on the website; needs your Apple team ID.
+- Tests: `__tests__/installReferrer.test.js`.
 
-### TK-22 · Trip plan shows "Stop site_id -1 …" to travellers — `To do`
+### TK-22 · Trip plan shows "Stop site_id -1 …" to travellers — `Built` (backend `fix/small-fixes`)
 - An internal note leaks into the plan text.
+- Fixed: ids in the title, summary, day themes, notes and warnings become the place's name, or are dropped; the prompt also tells the model not to write them.
 
-### TK-23 · Places count on the town picker — `To do`
+### TK-23 · Places count on the town picker — `Built` (backend and app `fix/small-fixes`)
 - The count can fall when a quiet town is added, because each town gets an equal share of the 60-place cap and an unused share is not passed on. Also label a capped count as "60+".
 
-### TK-24 · Rameshwar Temple (Malvan) placed near Oros on api-test — `To do`
-- Check with `/tmp/two-temples.php` on the server (also covers Datta Mandir, Kankavli), then fix the position.
+### TK-31 · Bus data notice on every visit — `Built` (app `fix/small-fixes`)
+- The "Help us get this information more accurate" popup now shows once per route, and again on that route after 30 days.
 
-### TK-25 · Housekeeping — `To do`
+### TK-24 · Rameshwar Temple (Malvan) placed near Oros on api-test — `Done` (prod, confirmed by you 19 Dec)
+- Checked 2026-12-17 through the public API: "Shri Dev Rameshwar Temple" [Malvan] is at 16.0745, 73.6688 on both servers (api-test #2316, prod #64), about 21 km east of Malvan beside Oros. Datta Mandir, Kankavli is within 2 km of town on both, so fine.
+- Fix: run `sites:google-match --ids=` for that id on each server, check the row, then `sites:google-apply`.
+
+### TK-25 · Housekeeping — `Not now`
 - Confirm `GOOGLE_ROUTES_KEY` and `GOOGLE_PLACES_KEY` are in the prod `.env` (no road lines or nightly position refresh without them).
 - Upgrade the Google Cloud free trial before it ends, or the API calls stop.
-- Remove `excels/match-full-4.csv` from the backend repo: a local sheet with Google coordinates that fits neither server.
 - Android 3.0.0 is on the Play Store. Once it is live for everyone, add `android / 3.0.0` under App versions in the admin panel to make the update required; add `ios / 3.0.0` when the iPhone build is out.
 
 ## Website search (SEO)
@@ -150,13 +181,57 @@ Last updated: 17 Dec 2026.
 - The test site sends `X-Robots-Tag: noindex` on every page (`SITE_NOINDEX=1` in `deploy:test`), so it never competes with tourkokan.com.
 - Prod had no test places at release. Any place approved on prod gets a public page at the next website deploy, so keep test entries off prod.
 
-### TK-29 · Search Console, Cloudflare redirects and tourkonkan.com — `In progress` (you)
+### TK-29 · Search Console, Cloudflare redirects and tourkonkan.com — `Done` (confirmed by you 19 Dec)
 - Done 2026-12-17: Search Console verified, sitemap submitted (Success, 912 pages), indexing requested for the homepage, Destinations, key places and `/konkan-tour`.
 - To do: Cloudflare "Always use HTTPS", and a 301 from `www.tourkokan.com` to `tourkokan.com` (both still answer 200).
 - To do: buy `tourkonkan.com`; in Cloudflare, 301 it and `www.` to `https://tourkokan.com` with the path kept. No copy of the site on it, no "Change of address".
 - In a week: read Indexing → Pages for anything not indexed.
 - Also live: `/konkan-tour`, a free plan-your-own guide (2/3/5-day routes; says Tourkokan sells no tours), and the site's other names Tour Kokan, TourKokan, Tour Konkan, TourKonkan.
 
-### TK-30 · Place content — `To do`
+### TK-30 · Place content — `Not now`
 - Only 3 places have a photo; many descriptions are one line (the district's reads "this is disctrict known tal kokan"). Photos and a few real sentences per place are what make the pages rank.
 - The homepage shows "4.8 Rating" and "10K+ Downloads": change them to the real Play Store figures if they differ.
+
+## Trip planner
+
+### TK-32 · Build my own trip, no AI — `To do` (decided 2026-12-18)
+The traveller builds the whole trip by hand: shortlist places, contact the vendors, and add each place to the trip only once it's confirmed. No AI, no free plan used.
+
+- **How it differs from today:** "I'll pick them myself" (step 7) still sends the picks to the AI, which writes the days. Here nothing is generated: the trip is exactly what the traveller put in, in their order.
+- **Two lists:**
+  - *Shortlist*: places they like. This is today's trip cart (`favourites` rows with `trip_id` and `sort_order`), reused as it is.
+  - *My trip*: confirmed places, put on Day 1…N and ordered by drag. "Add to my trip" on a shortlisted place asks which day.
+- **Vendors:** the place card keeps Call / WhatsApp. A "Contacted" mark can come from the existing enquiry records (`product_leads`), so the traveller sees who they've already called.
+- **Saved trips:** stored as a `saved_trips` row like an AI plan (`days` and `itinerary` JSON, `custom_stops` for their own pins), marked as self-built in `filters`. No new table or column. It shows in My trips with a "Built by you" label, and can be shared the same way.
+- **Map, keeping Google costs down:**
+  - All places as numbered pins, coloured by day. Map loads in the app's Maps SDK cost nothing.
+  - Straight dotted lines between stops, with straight-line km: free.
+  - "Open Day N in Google Maps" sends the day's stops as waypoints to the Google Maps app, which works out the road route itself: free to us. A URL takes up to 9 stops.
+  - The road route drawn in-app (`DayRoute`, Routes API) only when they tap "Show road route", and it's cached by the stops' coordinates as today. That's the only paid call.
+- **Not included:** times of day, opening hours, suggested order. The AI plan does those; a self-built trip can later offer "Fill the gaps with AI", which would use a free plan.
+- **Effort (solo, with AI help):** about 1½–2 weeks.
+  - Backend 2–3 days: add / move / remove a stop on a day, reorder, save as a trip. Reuses the cart and saved-trip code, no migration.
+  - App 5–7 days: the "Plan it myself" entry, the shortlist → day flow, the day editor with drag, the pins map, the Google Maps hand-off. Strings in English and Marathi.
+  - Website: none at first (trips are in the app only).
+- **Decided (2026-12-18):**
+  1. **Entry:** its own "Build my own trip" button. Where it sits (My trips, home, or both) is decided at build time.
+  2. **AI later:** a self-built trip can be refined by the AI afterwards. That follows the normal plan rules: it uses a free plan, and needs one left.
+  3. **Confirming:** the traveller marks a place confirmed themselves; there are no vendors on the app yet. Before the first confirm, show a note in English and Marathi, along the lines of: "Tourkokan doesn't check availability. Contact the place yourself to confirm it's open and has room for you before you mark it confirmed."
+
+## Bus timetable
+
+### TK-33 · Contact the depot from a route — `To do`
+A "Call depot" button on each route, for the depot that runs the bus, so travellers can check a timing or a cancellation.
+
+- **What we have:**
+  - The timetable was imported from 7 depot files (`excels/Routes/Final/`): Devgad, Kankavli, Kudal, Malvan, Sawantwadi, Vengurla, Vijaydurg. So each route's depot is known from the file it came from.
+  - That link was never saved: `routes` only has where a bus starts and ends, which isn't always its depot.
+  - 1,404 route numbers in the files; 34 of them appear in two depots' files and need matching on departure time too.
+  - No depot has a phone number in the data. Only Devgad is marked as a depot (`bus_stop_type = Depo`); Kankavli, Sawantwadi, Malvan and the rest aren't.
+- **Plan (no new table or column):**
+  - A one-time command reads the 7 files and writes the depot onto each route as `meta_data.depot_site_id`, pointing at the depot's site. Routes it can't match are listed, not guessed.
+  - Mark the 7 depot sites as `Depo`, and keep their enquiry number in the sites' existing `phone` (and `whatsapp`) fields, edited in the admin panel.
+  - The route API returns the depot's name and number with the route.
+  - App: on the route screen, a "Call Kankavli depot" button next to Report. It's hidden when the depot has no number. Strings in English and Marathi.
+- **Phone numbers:** must be MSRTC's official depot enquiry numbers, entered by you through the admin panel. I won't guess or scrape them. Add a line under the button: "MSRTC depot enquiry. Tourkokan isn't part of MSRTC."
+- **Effort:** about 2 days (backfill command and tests ½ day, API ½ day, app button 1 day). The numbers themselves are your side.
