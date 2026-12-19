@@ -34,7 +34,7 @@ Smallest first. One ticket at a time: build, test, merge into `test`, then the n
 
 **Later, in this order**
 5. **TK-08 · Trip planner follows real routes**: built 19 Dec on `feat/depot-contact`, not merged; needs real plans tried on api-test.
-6. **TK-07 · Login redesign, guest first**: built 19 Dec on `feat/depot-contact`, not merged.
+6. **TK-07 · Login redesign**: guest first reverted, new sign-in screen built 19 Dec, not committed.
 7. **TK-09 · Home search as an AI chat filter**: kept for later (19 Dec).
 8. **TK-11 · MSRTC timetable on the device**: built 19 Dec on `feat/depot-contact`, not merged.
 9. **TK-15 · Road routes only on tap**: built 19 Dec on `feat/depot-contact`, not merged.
@@ -84,13 +84,12 @@ Smallest first. One ticket at a time: build, test, merge into `test`, then the n
   - Result: anyone who opens the app at least once a month stays signed in.
 - **Not confirmed:** nobody has watched a sign-out happen; the token life on the servers has not been read.
 
-### TK-07 · Login redesign: guest first — `Built, not merged` (2026-12-19)
-**Built (2026-12-19), app only, on `feat/depot-contact`, not merged yet:**
-- **Opens as a guest:** after the intro, or for anyone past it with no sign-in, the app makes the guest account itself (the same `auth/register` with `is_guest` that "Continue as guest" used) and opens on Home. No sign-in screen and no "online or offline?" question (offline mode is still in Settings). The sign-in screen only shows if the guest account can't be made (no connection), or after signing out.
-- **Open to guests now:** scrolling past page 2 of bus stop search, the town list and the gallery; sharing a place or an event; every page of bus routes (the server stopped guests after page 2 of `routes` and `listroutes`; that limit is removed); any number of bus searches (the search panel stopped guests after 2) and page 3 onwards of a search.
-- **Still asks to sign in:** saving a favourite, rating, reviews and comments, questions, event likes, trip plans, profile edit, wallet and referral code, adding a place or event, becoming a vendor.
-- **Profile for a guest:** a "You're browsing as a guest" card with Login / Register at the top; the profile-completion and personal-info cards are hidden.
-- **Note:** every new install now makes a guest user row on the server, where before only those who tapped "Continue as guest" did.
+### TK-07 · Login redesign — `Built, not committed` (2026-12-19)
+**Guest first was tried and reverted (19 Dec):** with the app opening straight onto Home as a guest, people could not tell whether they were signed in. Now, on `feat/depot-contact`, not committed:
+- **Start-up as before:** after the intro, the sign-in screen. "Continue as guest" makes the guest account, then Home asks "online or offline?" once.
+- **New sign-in screen:** the beach photo fills the screen; under "Explore Sindhudurg your way" a table shows what a guest gets against an account (browse places ✓/✓, bus timings 2 pages/✓, save places, AI trip plans and referral rewards ✕/✓), then Continue with Google (white) and Continue as guest (outlined), and the sample trip link. On a tablet the choices keep a phone's width, centred.
+- **Guests get 2 pages of bus routes**, then the "Sign in to see more bus routes" popup: the server's page wall on `routes` and `listroutes` is back, and both bus lists (and the phone's offline list) stop at 2 pages for a guest.
+- **Kept from guest first:** guests can page through bus stop search, towns and the gallery, share places and events, and search buses any number of times; Profile shows the "You're browsing as a guest" card with Login / Register.
 - **Not done:** a lighter sign-in sheet in place of sending people to the full sign-in screen.
 
 - **Note item 7.** Open the app as a guest by default, as the website does; ask for Google sign-in only at major features; MSRTC timetable open to everyone.

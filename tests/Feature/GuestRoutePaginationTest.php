@@ -34,19 +34,24 @@ class GuestRoutePaginationTest extends ApiTestCase
         $this->assertFalse($this->registered()->isGuest(), 'A verified account is not a guest.');
     }
 
-    /**
-     * The timetable is open to everyone (TK-07): a guest reads as far as
-     * they like, as a signed-in traveller does.
-     *
-     * @dataProvider endpoints
-     */
-    public function test_a_guest_can_read_every_page(string $endpoint): void
+    /** @dataProvider endpoints */
+    public function test_a_guest_may_read_the_first_two_pages(string $endpoint): void
     {
         $guest = $this->guest();
 
-        foreach ([1, 2, 3, 50] as $page) {
+        foreach ([1, 2] as $page) {
             $this->assertApiSuccess($this->hit($guest, $endpoint, $page));
         }
+    }
+
+    /** @dataProvider endpoints */
+    public function test_a_guest_is_walled_off_at_page_three(string $endpoint): void
+    {
+        $response = $this->hit($this->guest(), $endpoint, 3);
+
+        $this->assertApiFailure($response);
+        $this->assertTrue($response->json('data.requires_signup'));
+        $this->assertSame(2, $response->json('data.guest_page_limit'));
     }
 
     /** @dataProvider endpoints */
