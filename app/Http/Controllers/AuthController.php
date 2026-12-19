@@ -547,10 +547,19 @@ class AuthController extends BaseController
      * long as it was issued within JWT_REFRESH_TTL (30 days). The old token is
      * blacklisted after JWT_BLACKLIST_GRACE_PERIOD, so requests already on
      * their way with it still go through.
+     *
+     * The library's refresh keeps the old token's issue time, and the 30 days
+     * count from it, so a chain of renewals would still end a month after the
+     * first sign-in. Its refresh is used only to check and retire the old
+     * token; the token handed back is a fresh one, issued now.
      */
     public function refresh()
     {
-        return $this->createNewToken(auth()->refresh(), 'Refreshed token...!');
+        $checked = auth()->refresh();
+        $user = JWTAuth::setToken($checked)->authenticate();
+        JWTAuth::invalidate(true);
+
+        return $this->createNewToken(JWTAuth::fromUser($user), 'Refreshed token...!');
     }
 
     /**

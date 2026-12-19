@@ -29,6 +29,12 @@ class TokenRefreshTest extends ApiTestCase
 
     private function refresh(string $token)
     {
+        // Each real request starts clean; in a test the app (and the token the
+        // JWT service last held) carries over between requests.
+        JWTAuth::unsetToken();
+        app('tymon.jwt')->unsetToken();
+        auth()->forgetGuards();
+
         return $this->withHeader('Authorization', 'Bearer ' . $token)->postJson('/api/v2/auth/refresh');
     }
 
@@ -71,6 +77,24 @@ class TokenRefreshTest extends ApiTestCase
     public function test_no_token_is_refused(): void
     {
         $this->postJson('/api/v2/auth/refresh')->assertStatus(401);
+    }
+
+    public function test_renewing_keeps_working_past_the_first_month(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->tokenIssued($user, now()->subDays(25));
+
+        // Renew every 20 days for two months: each renewal starts a new window.
+        $start = now()->startOfDay();
+        foreach ([0, 20, 40, 60] as $day) {
+            Carbon::setTestNow($start->copy()->addDays($day));
+            $res = $this->refresh($token);
+            $this->assertSame(200, $res->status(), "day {$day}: " . $res->getContent());
+            $this->assertApiSuccess($res);
+            $token = $res->json('data.access_token');
+            $this->assertSame(now()->timestamp, JWTAuth::setToken($token)->getPayload()->get('iat'));
+        }
+        Carbon::setTestNow();
     }
 
     public function test_a_renewed_token_cannot_be_renewed_again_after_the_grace_period(): void
