@@ -32,8 +32,11 @@ class PublicPlaceController extends BaseController
             return $this->sendError($validator->errors(), '', 200);
         }
 
+        // Bus stops make no page, but a town that is also a stop or depot
+        // (Devgad) does: it must stay marked for the bus search.
         $page = Site::approved()
-            ->whereNull('bus_stop_type')
+            ->where(fn ($q) => $q->whereNull('bus_stop_type')
+                ->orWhereHas('categories', fn ($c) => $c->whereIn('code', ['city', 'district'])))
             ->select([
                 'id', 'name', 'mr_name', 'parent_id', 'tag_line', 'mr_tag_line',
                 'description', 'mr_description', 'latitude', 'longitude', 'image', 'updated_at',

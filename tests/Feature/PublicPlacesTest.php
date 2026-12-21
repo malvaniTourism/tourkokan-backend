@@ -68,6 +68,19 @@ class PublicPlacesTest extends ApiTestCase
         $this->assertNotContains($stop->id, $ids);
     }
 
+    public function test_a_town_that_is_also_a_bus_depot_is_listed(): void
+    {
+        $city = Category::create(['name' => 'City', 'mr_name' => 'शहर', 'code' => 'city', 'icon' => '', 'status' => true]);
+        $town = $this->place('Devgad', ['bus_stop_type' => 'Depo']);
+        $town->categories()->attach($city->id);
+        $stop = $this->place('Devgad Bus Stand', ['bus_stop_type' => 'Stop']);
+
+        $ids = collect($this->getJson('/api/v2/publicPlaces')->json('data.data'))->pluck('id');
+
+        $this->assertContains($town->id, $ids);
+        $this->assertNotContains($stop->id, $ids);
+    }
+
     public function test_nothing_private_is_sent(): void
     {
         $this->place('Devgad Beach', ['user_id' => null, 'reg_number' => 'SECRET-123', 'reg_doc' => 'doc.pdf']);
