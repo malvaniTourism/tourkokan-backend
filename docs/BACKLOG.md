@@ -160,6 +160,7 @@ Smallest first. One ticket at a time: build, test, merge into `test`, then the n
 ### TK-19 · Place positions: review rows — `To do`
 - Google matched and fixed 1,266 places on api-test and 1,227 on prod. Left for review: about 2,800 rows on each, mostly bus stops, plus placeholder points such as Shiroda, Katta, Madkhol, Adari, Parabwadi and Manche.
 - Sheets on the servers: `storage/app/audits/google-match-*.csv`.
+- **Far-off stops, ranked:** `php artisan routes:far-stops` (read only) writes `storage/app/audits/far-stops-<date>.csv`. Verdicts, in order: `move` (wrong, with the position its routes agree on and a map link), `wrong` (wrong, place it by hand), `check`, `neighbour_wrong` (fix the named neighbour instead). It also lists the neighbours that throw off the most stops; fix those first, then run it again.
 
 ### TK-20 · Bus stops: positions and wrong village links — `Built, not merged` (19 Dec)
 - About 4,200 stops on api-test and 2,660 on prod have no position; some routes link to a same-named village in another taluka (Thakurwadi, Bhandarwada, Tembwadi, Wargaon, Pimpalwadi).

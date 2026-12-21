@@ -253,7 +253,8 @@ class SiteController extends BaseController
             'user_id'      => 'sometimes|required|exists:users,id',
             'categories'   => 'nullable|array',
             'categories.*' => 'exists:categories,id',
-            'bus_stop_type' => 'sometimes|required|in:Stop,Depo',
+            // Empty clears it: a town wrongly marked as a bus stop or depot.
+            'bus_stop_type' => 'sometimes|nullable|in:Stop,Depo',
             'tag_line'     => 'sometimes|required|string|between:2,100',
             'description'  => 'sometimes|required|string',
             'domain_name'  => 'sometimes|required|string',
@@ -302,6 +303,19 @@ class SiteController extends BaseController
                     }
                 }
                 $input['meta_data'] = $incoming;
+            }
+        }
+
+        // A position typed here is a person's: drop the note that it was only
+        // estimated from the bus route (routes:place-stops), so the route
+        // commands trust it from now on.
+        $moved = ($request->filled('latitude') && (float) $request->input('latitude') != (float) $site->latitude)
+            || ($request->filled('longitude') && (float) $request->input('longitude') != (float) $site->longitude);
+        if ($moved) {
+            $meta = $input['meta_data'] ?? (is_array($site->meta_data) ? $site->meta_data : []);
+            if (isset($meta['position'])) {
+                unset($meta['position']);
+                $input['meta_data'] = $meta;
             }
         }
 
