@@ -38,7 +38,7 @@ class TripDayRouteTest extends ApiTestCase
         parent::setUp();
 
         Cache::flush();
-        config(['services.google_routes.key' => 'test-routes-key', 'services.google_routes.monthly_cap' => 100]);
+        config(['services.google_routes.key' => 'test-routes-key', 'services.google_quota.routes_compute_essentials' => 100]);
 
         $this->traveller = $this->userWithRole('user');
 
@@ -223,7 +223,7 @@ class TripDayRouteTest extends ApiTestCase
 
     public function test_the_monthly_cap_stops_asking(): void
     {
-        config(['services.google_routes.monthly_cap' => 1]);
+        config(['services.google_quota.routes_compute_essentials' => 1]);
         $this->google();
 
         $this->route();

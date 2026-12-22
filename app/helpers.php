@@ -263,6 +263,17 @@ function getLocationDetails($latitude, $longitude)
         return null;
     }
 
+    // Each rounded point (about a kilometre) is asked of Google once in 25
+    // days at most (its terms allow keeping a result 30), and never past the
+    // free calls a month: then only the coordinates are saved.
+    $cacheKey = 'geocode:' . sprintf('%.2f,%.2f', (float) $latitude, (float) $longitude);
+    if (is_array($cached = \Illuminate\Support\Facades\Cache::get($cacheKey))) {
+        return $cached;
+    }
+    if (! \App\Services\Geo\GoogleQuota::take('geocoding_essentials')) {
+        return null;
+    }
+
     try {
 
         $country = null;
@@ -318,6 +329,8 @@ function getLocationDetails($latitude, $longitude)
                 'latitude' => $latitude,
                 'longitude' => $longitude
             );
+
+            \Illuminate\Support\Facades\Cache::put($cacheKey, $address, now()->addDays(25));
 
             return $address;
         }

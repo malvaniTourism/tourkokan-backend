@@ -2,7 +2,7 @@
 
 One ticket per item from the "Tourkokan Bug + Features" note (tablet Notes, 16 Dec 2026), plus work left open from earlier sessions. Update a ticket's status here when it moves.
 
-Last updated: 19 Dec 2026.
+Last updated: 21 Dec 2026.
 
 **Statuses:** `Later` = agreed, after the current work · `Not now` = parked · `Built` = coded, tested and merged into `test`, not yet released · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
 
@@ -161,6 +161,9 @@ Smallest first. One ticket at a time: build, test, merge into `test`, then the n
 - Google matched and fixed 1,266 places on api-test and 1,227 on prod. Left for review: about 2,800 rows on each, mostly bus stops, plus placeholder points such as Shiroda, Katta, Madkhol, Adari, Parabwadi and Manche.
 - Sheets on the servers: `storage/app/audits/google-match-*.csv`.
 - **Far-off stops, ranked:** `php artisan routes:far-stops` (read only) writes `storage/app/audits/far-stops-<date>.csv`. Verdicts, in order: `move` (wrong, with the position its routes agree on and a map link), `wrong` (wrong, place it by hand), `check`, `neighbour_wrong` (fix the named neighbour instead). It also lists the neighbours that throw off the most stops; fix those first, then run it again.
+- **Google stops the route vouches for (22 Dec):** `php artisan routes:google-stops <google-match sheet>` accepts a Google answer only when Google's name is ours, no stop of another name got the same place, and the point lies where the route's kilometres allow on most of its routes. No Google call: the positions come from the sheet and keep its date, and a sheet older than 28 days is refused. It yields little (16 stops on the local copy): for most stops Google answered with a nearby stand of another name, shared by up to 40 stops.
+- **Stops along the real road (22 Dec):** `php artisan routes:road-place-stops` places stops with no position, or only an estimate, along the OpenStreetMap road between believable neighbours (`meta_data.position.source = road_distance`, still an estimate). Skips neighbours that are already wrong, roads more than 40 % / 3 km off the timetable, and stops whose routes disagree by more than 1 km. Free: OSRM's public demo at one request a second, each road saved under `storage/app/osrm/`. Use `--limit` to go in parts. Credit "© OpenStreetMap contributors" in the app's about page (ODbL).
+- **Google free calls (22 Dec):** every Google call goes through `GoogleQuota`, with its own cap a month per SKU and server (Text Search Pro 2,000; Place Details, Routes and Geocoding 4,500 each), under half of Google's free calls so api-test and prod together stay inside them. The sign-in address lookup is saved for 25 days per rounded point, and the health check asks once an hour. Maps in the app use no map ID, so they're free without limit.
 
 ### TK-20 · Bus stops: positions and wrong village links — `Built, not merged` (19 Dec)
 - About 4,200 stops on api-test and 2,660 on prod have no position; some routes link to a same-named village in another taluka (Thakurwadi, Bhandarwada, Tembwadi, Wargaon, Pimpalwadi).
@@ -275,5 +278,28 @@ The traveller builds the whole trip by hand: shortlist places, contact the vendo
 - Admin panel: the site form now has a Phone field.
 - **Depot numbers (19 Dec):** `routes:link-depots --force` also fills each depot site's empty `phone` with its landline from MSRTC's Sindhudurg division contact list (msrtc.maharashtra.gov.in, matched by a copy of the same list): Devgad 02364 242203, Kankavli 02367 232043, Kudal 02362 222560, Malvan 02365 252228, Sawantwadi 02363 272060, Vengurla 02366 262178, Vijaydurg 02364 245235. A phone already entered in the admin panel is kept. The official site didn't load from here, and the list dates from about 2018, so a test call to each is worth doing. Depot managers' mobiles found online couldn't be confirmed, so they're not used.
 - Deploy: run `routes:link-depots` (dry run, then `--force`) on each server after pulling.
-- Side issue found: Devgad's town site is marked `Depo`, which keeps it off publicPlaces and the website.
+- Side issue found: Devgad's town site is marked `Depo`, which keeps it off publicPlaces and the website. **Fixed 21 Dec** (backend `94d03b7`, on api-test): towns (city or district) are listed even when they're a stop or depot. Devgad must stay `Depo`, because the bus From/To search only lists Stop and Depo sites. Note: the depot sites ("Devgad ST Depot" and the others) have no stop type, so they're in publicPlaces too and get a bare website page.
+
+### TK-34 · Alert me before my stop, and where am I on this route — `Later` (agreed 21 Dec 2026)
+
+A traveller new to the area marks their stop instead of asking the conductor, and the phone warns them before it comes.
+
+- **Use:** on a route's stops, tap a stop → "Alert me before this stop". A notification stays visible while it's on ("Going to Malvan · 3 stops left · 8 km"). First alert, loud and vibrating, about 2 stops before ("Malvan is next-but-one, get ready"). Second alert about 500 m before ("Get off at the next stop"). Turns itself off on arrival or with Stop.
+- **When to alert:** from the route's kilometres. The straight-line distance to the stop is compared with the road distance from the stop two before it, kept between 1 and 5 km.
+- **Where am I:** while the alert is on, the route page shows "You're between Kasal and Oros · 4 stops to Malvan · about 15 min".
+- **Offline:** GPS needs no data, the route and stops come from the offline timetable, and the check runs on the phone. No server or Google cost.
+- **Android:** a location foreground service (the visible notification), so no background-location permission. Declare the foreground service type in the Play Console, with a short video. Checks every 20–30 s, more often near the stop.
+- **Stops with no position** (about 2,000 on prod): offered only on stops with a position; otherwise the traveller drops a pin once. Fixing stop positions (TK-19) makes it work on more stops.
+- **Needs:** stop positions in the offline timetable data. English and Marathi text. Test on real rides.
+- **iPhone:** works the same way, but waits for an Apple developer account. Android first.
+- **Effort:** about 5–7 days, app only.
+- **Full spec:** [docs/features/stop-alert.md](features/stop-alert.md): build options, alert maths, states, add-ons, edge cases, testing and rollout.
+
+### TK-35 · Live position of a bus — `Not now` (idea, 21 Dec 2026)
+
+"Where is the 6:00 Kankavli → Malvan bus now?", for someone waiting at a stop.
+
+- MSRTC tracks its buses by GPS and shows them in its own app, but has no public API.
+- Option: crowdsource. Travellers using TK-34 choose to share "I'm on this bus", and others on that route see it. Needs many riders first, opt-in and privacy care, a server endpoint for the positions, and handling of wrong data (someone on the wrong bus, or getting off).
+- Revisit once TK-34 has regular users.
 

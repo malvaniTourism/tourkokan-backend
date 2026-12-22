@@ -66,7 +66,7 @@ class RankFarStops extends Command
             ->get(['id', 'name', 'latitude', 'longitude', 'meta_data'])
             ->keyBy('id');
         $this->pos = $sites->mapWithKeys(fn ($s) => [$s->id => self::point($s->latitude, $s->longitude)])->all();
-        $this->estimated = $sites->filter(fn ($s) => ($s->meta_data['position']['source'] ?? null) === 'route_neighbours')
+        $this->estimated = $sites->filter(fn ($s) => isset($s->meta_data['position']['source']))
             ->mapWithKeys(fn ($s) => [$s->id => true])->all();
 
         $routeStops = DB::table('route_stops')

@@ -95,8 +95,7 @@ return [
      * to straight lines until the month turns.
      */
     'google_routes' => [
-        'key'         => env('GOOGLE_ROUTES_KEY'),
-        'monthly_cap' => (int) env('GOOGLE_ROUTES_MONTHLY_CAP', 9000),
+        'key' => env('GOOGLE_ROUTES_KEY'),
     ],
 
     // Places API (New): finding each site's Google place, and the daily
@@ -105,7 +104,25 @@ return [
     // See App\Services\Geo\GooglePlaces and sites:google-refresh.
     'google_places' => [
         'key'          => env('GOOGLE_PLACES_KEY'),
-        'monthly_cap'  => (int) env('GOOGLE_PLACES_MONTHLY_CAP', 15000),
         'refresh_days' => (int) env('GOOGLE_PLACES_REFRESH_DAYS', 25),
+    ],
+
+    // OpenStreetMap routing (OSRM) for routes:road-place-stops. The public
+    // demo allows about one request a second; a self-hosted OSRM can replace
+    // it. Map data © OpenStreetMap contributors (ODbL).
+    'osrm' => [
+        'url' => env('OSRM_URL', 'https://router.project-osrm.org'),
+    ],
+
+    // Google calls a month on THIS server, per SKU, kept inside Google's free
+    // monthly calls (App\Services\Geo\GoogleQuota). Free a month, standard
+    // pricing: Text Search Pro 5,000; Place Details, Compute Routes and
+    // Geocoding Essentials 10,000 each. api-test and prod share the Google
+    // project, so each server's default is under half of that.
+    'google_quota' => [
+        'places_text_search_pro'    => (int) env('GOOGLE_QUOTA_PLACES_SEARCH', 2000),
+        'places_details_essentials' => (int) env('GOOGLE_QUOTA_PLACES_DETAILS', 4500),
+        'routes_compute_essentials' => (int) env('GOOGLE_QUOTA_ROUTES', 4500),
+        'geocoding_essentials'      => (int) env('GOOGLE_QUOTA_GEOCODING', 4500),
     ],
 ];

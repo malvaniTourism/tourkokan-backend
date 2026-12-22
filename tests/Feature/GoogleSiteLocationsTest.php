@@ -36,7 +36,7 @@ class GoogleSiteLocationsTest extends ApiTestCase
         // Google's answers and the sheets go to a scratch folder, not storage.
         $this->dir = sys_get_temp_dir() . '/google-sites-' . uniqid();
         $this->app->useStoragePath($this->dir);
-        config(['services.google_places.key' => 'test-key', 'services.google_places.monthly_cap' => 100]);
+        config(['services.google_places.key' => 'test-key', 'services.google_quota.places_text_search_pro' => 100, 'services.google_quota.places_details_essentials' => 100]);
 
         $district = $this->category('district');
         $city     = $this->category('city');

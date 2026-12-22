@@ -97,6 +97,13 @@ class FetchGoogleMapsPlaces extends Command
 
         Log::info(["payload" => $payload, "url" => $url]);
 
+        // A billed Text Search call: never past the month's free calls.
+        if (! \App\Services\Geo\GoogleQuota::take('places_text_search_pro')) {
+            Log::warning('FetchGoogleMapsPlaces: free Text Search calls used up this month; stopping');
+
+            return $data;
+        }
+
         $response = callExternalAPI($method, $url, $payload);
 
         if ($response && $response['status'] === 'OK') {

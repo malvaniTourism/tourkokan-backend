@@ -42,8 +42,8 @@ use Illuminate\Support\Facades\Log;
  *
  * At most 12 stops a day (TripEditor::MAX_STOPS_PER_DAY) means at most ten
  * intermediate points, traffic-unaware, and only distance, duration and the
- * overview polyline asked for — the cheapest Compute Routes tier. A monthly
- * cap (`services.google_routes.monthly_cap`) stops asking past that count.
+ * overview polyline asked for — the cheapest Compute Routes tier. Past the
+ * Routes SKU's free calls a month (GoogleQuota) nothing is asked.
  */
 class DayRoute
 {
@@ -524,20 +524,7 @@ class DayRoute
     /** Counts this request against the month, and says whether it may go. */
     private function withinCap(): bool
     {
-        $cap     = (int) config('services.google_routes.monthly_cap', 0);
-        $counter = 'trip-road-count:' . now()->format('Y-m');
-
-        Cache::add($counter, 0, now()->addDays(40));
-
-        if ((int) Cache::get($counter, 0) >= $cap) {
-            Log::warning('Trip road route: monthly cap reached', ['cap' => $cap]);
-
-            return false;
-        }
-
-        Cache::increment($counter);
-
-        return true;
+        return \App\Services\Geo\GoogleQuota::take('routes_compute_essentials');
     }
 
     private function km(float $lat1, float $lng1, float $lat2, float $lng2): float

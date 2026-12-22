@@ -32,8 +32,12 @@ class SiteGooglePosition
     {
     }
 
-    /** Write a matched Google place onto the site. */
-    public function accept(Site $site, string $placeId, string $googleName, float $lat, float $lng): void
+    /**
+     * Write a matched Google place onto the site. $askedAt: when Google gave
+     * this position (default now), so the refresh comes before it is 30 days
+     * old even when it was asked long before being applied.
+     */
+    public function accept(Site $site, string $placeId, string $googleName, float $lat, float $lng, ?\DateTimeInterface $askedAt = null): void
     {
         $meta   = is_array($site->meta_data) ? $site->meta_data : [];
         $before = $meta['google']['previous'] ?? (
@@ -47,7 +51,7 @@ class SiteGooglePosition
             'name'         => $googleName,
             'lat'          => $lat,
             'lng'          => $lng,
-            'refreshed_at' => now()->toIso8601String(),
+            'refreshed_at' => ($askedAt ? \Illuminate\Support\Carbon::instance($askedAt) : now())->toIso8601String(),
             'previous'     => $before,
         ], fn ($v) => $v !== null);
 
