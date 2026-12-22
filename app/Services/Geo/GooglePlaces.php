@@ -2,7 +2,6 @@
 
 namespace App\Services\Geo;
 
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -18,8 +17,8 @@ use Illuminate\Support\Facades\Log;
  * location(): Place Details with the position only — the Place Details
  * Essentials SKU. Once per matched site a month, for the refresh.
  *
- * Both count against `services.google_places.monthly_cap`; past it nothing is
- * asked and the callers stop.
+ * Each counts against its own SKU's free calls a month (GoogleQuota); past
+ * them nothing is asked and the callers stop.
  *
  * WHAT MAY BE KEPT
  *
@@ -48,7 +47,7 @@ class GooglePlaces
      */
     public function search(string $query, array $box, int $limit = 5): ?array
     {
-        $response = $this->send('post', 'places:searchText', self::SEARCH_FIELDS, [
+        $response = $this->send('places_text_search_pro', 'post', 'places:searchText', self::SEARCH_FIELDS, [
             'textQuery'          => $query,
             'pageSize'           => $limit,
             'languageCode'       => 'en',
@@ -89,7 +88,7 @@ class GooglePlaces
      */
     public function location(string $placeId): ?array
     {
-        $response = $this->send('get', 'places/' . rawurlencode($placeId), 'location', null, $gone);
+        $response = $this->send('places_details_essentials', 'get', 'places/' . rawurlencode($placeId), 'location', null, $gone);
 
         if ($gone) {
             return ['gone' => true];
@@ -105,11 +104,11 @@ class GooglePlaces
         ];
     }
 
-    private function send(string $method, string $path, string $fields, ?array $body, ?bool &$gone = null): ?array
+    private function send(string $sku, string $method, string $path, string $fields, ?array $body, ?bool &$gone = null): ?array
     {
         $gone = false;
 
-        if (! $this->configured() || ! $this->withinCap()) {
+        if (! $this->configured() || ! GoogleQuota::take($sku)) {
             return null;
         }
 
@@ -148,24 +147,5 @@ class GooglePlaces
         }
 
         return (array) $response->json();
-    }
-
-    /** Counts this request against the month, and says whether it may go. */
-    private function withinCap(): bool
-    {
-        $cap     = (int) config('services.google_places.monthly_cap', 0);
-        $counter = 'google-places-count:' . now()->format('Y-m');
-
-        Cache::add($counter, 0, now()->addDays(40));
-
-        if ((int) Cache::get($counter, 0) >= $cap) {
-            Log::warning('Google Places: monthly cap reached', ['cap' => $cap]);
-
-            return false;
-        }
-
-        Cache::increment($counter);
-
-        return true;
     }
 }

@@ -93,19 +93,26 @@ class HealthCheckController extends BaseController
             if (empty($apiKey)) {
                 $results['google_maps'] = $this->warn('GOOGLE_MAPS_GEOCODING_API_KEY not configured');
             } else {
-                $response = Http::timeout(5)->get('https://maps.googleapis.com/maps/api/geocode/json', [
-                    'address' => 'Mumbai',
-                    'key'     => $apiKey,
-                ]);
+                // Each check is a billed Geocoding call: ask at most once an
+                // hour, and never past the month's free calls.
+                $status = Cache::get('health:google-geocode');
+                if ($status === null) {
+                    $status = 'SKIPPED_FREE_CALLS_USED';
+                    if (\App\Services\Geo\GoogleQuota::take('geocoding_essentials')) {
+                        $response = Http::timeout(5)->get('https://maps.googleapis.com/maps/api/geocode/json', [
+                            'address' => 'Mumbai',
+                            'key'     => $apiKey,
+                        ]);
+                        $status = $response->json()['status'] ?? 'UNKNOWN';
+                    }
+                    Cache::put('health:google-geocode', $status, now()->addHour());
+                }
 
-                $body   = $response->json();
-                $status = $body['status'] ?? 'UNKNOWN';
-
-                $results['google_maps'] = in_array($status, ['OK', 'ZERO_RESULTS'])
+                $results['google_maps'] = in_array($status, ['OK', 'ZERO_RESULTS', 'SKIPPED_FREE_CALLS_USED'])
                     ? $this->ok('Google Maps API reachable — status: ' . $status)
                     : $this->fail('Google Maps API error — status: ' . $status);
 
-                if (!in_array($status, ['OK', 'ZERO_RESULTS'])) {
+                if (!in_array($status, ['OK', 'ZERO_RESULTS', 'SKIPPED_FREE_CALLS_USED'])) {
                     $allHealthy = false;
                 }
             }

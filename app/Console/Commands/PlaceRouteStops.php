@@ -66,7 +66,7 @@ class PlaceRouteStops extends Command
             ->whereIn('id', DB::table('route_stops')->select('site_id'))
             ->get(['id', 'latitude', 'longitude', 'meta_data']);
         $this->pos = $sites->mapWithKeys(fn ($s) => [$s->id => self::point($s->latitude, $s->longitude)])->all();
-        $this->estimated = $sites->filter(fn ($s) => ($s->meta_data['position']['source'] ?? null) === 'route_neighbours')
+        $this->estimated = $sites->filter(fn ($s) => isset($s->meta_data['position']['source']))
             ->mapWithKeys(fn ($s) => [$s->id => true])->all();
 
         $estimates = [];   // site id => [[lat, lng], ...]
