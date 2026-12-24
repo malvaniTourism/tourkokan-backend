@@ -196,6 +196,21 @@ class ProductAttributeValidator
                 if (empty($spec['options']) || !is_array($spec['options'])) {
                     $errors[] = "Attribute '{$key}' is type '{$type}' and must declare a non-empty 'options' array.";
                 }
+
+                // Marathi names for the choices: stored value => what a Marathi reader sees
+                if (isset($spec['mr_options'])) {
+                    $names = $spec['mr_options'];
+                    $offered = (array) ($spec['options'] ?? []);
+                    if (!is_array($names) || array_is_list($names) && $names !== []) {
+                        $errors[] = "Attribute '{$key}' has 'mr_options' that is not a map of option => Marathi name.";
+                    } else {
+                        foreach ($names as $value => $name) {
+                            if (!in_array((string) $value, array_map('strval', $offered), true) || !is_string($name) || trim($name) === '') {
+                                $errors[] = "Attribute '{$key}' has a Marathi name for '{$value}', which is not one of its options.";
+                            }
+                        }
+                    }
+                }
             }
         }
 

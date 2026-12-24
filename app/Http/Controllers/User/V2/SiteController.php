@@ -6,6 +6,7 @@ use App\Models\Site;
 use Illuminate\Http\Request;
 use App\Http\Controllers\BaseController as BaseController;
 use App\Models\Category;
+use App\Rules\BusinessCategory;
 use App\Rules\Town;
 use App\Support\NameSearch;
 use App\Services\SiteService;
@@ -362,7 +363,7 @@ class SiteController extends BaseController
                     ->where('longitude', $request->longitude)),
             ],
             'categories'   => 'required|array|min:1',
-            'categories.*' => 'exists:categories,id',
+            'categories.*' => [new BusinessCategory],
             // The town the business is in, chosen in the form: it is where the
             // town's page lists it and what its card says it is in.
             'parent_id'    => ['required', new Town],
@@ -528,7 +529,7 @@ class SiteController extends BaseController
                         ->where('longitude', $request->longitude)),
             ],
             'categories'   => 'sometimes|array|min:1',
-            'categories.*' => 'exists:categories,id',
+            'categories.*' => [new BusinessCategory(is_numeric($siteId) ? (int) $siteId : null)],
             'parent_id'    => ['sometimes', 'required', new Town],
             'description'  => 'sometimes|string|min:20',
             'tag_line'     => 'nullable|string|max:100',

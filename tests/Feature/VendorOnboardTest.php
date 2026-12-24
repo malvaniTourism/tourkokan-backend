@@ -25,7 +25,7 @@ class VendorOnboardTest extends ApiTestCase
     {
         $category = Category::create([
             'name' => 'Hotel Rooms', 'mr_name' => 'हॉटेल रूम', 'code' => 'hotel_rooms',
-            'icon' => 'x.png', 'status' => true,
+            'icon' => 'x.png', 'status' => true, 'is_business' => true,
         ]);
         $productCategory = ProductCategory::create([
             'name' => 'Room Night', 'code' => 'room_night', 'slug' => 'room-night',

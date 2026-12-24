@@ -212,6 +212,33 @@ class ProductAttributeValidatorTest extends TestCase
         return array_map(fn($k) => [$k], ProductAttributeValidator::RESERVED_KEYS);
     }
 
+    public function test_marathi_names_for_the_choices_are_accepted(): void
+    {
+        $this->assertSame([], $this->validator->validateSchema([
+            'difficulty' => [
+                'type' => 'enum', 'label' => 'Difficulty', 'options' => ['Easy', 'Moderate'],
+                'mr_options' => ['Easy' => 'सोपी', 'Moderate' => 'मध्यम'],
+            ],
+        ]));
+    }
+
+    public function test_a_marathi_name_must_belong_to_one_of_the_choices(): void
+    {
+        $errors = $this->validator->validateSchema([
+            'difficulty' => [
+                'type' => 'enum', 'label' => 'Difficulty', 'options' => ['Easy', 'Moderate'],
+                'mr_options' => ['Easy' => 'सोपी', 'Hard' => 'कठीण'],
+            ],
+        ]);
+        $this->assertCount(1, $errors);
+        $this->assertStringContainsString("'Hard'", $errors[0]);
+
+        $errors = $this->validator->validateSchema([
+            'difficulty' => ['type' => 'enum', 'label' => 'Difficulty', 'options' => ['Easy'], 'mr_options' => ['सोपी']],
+        ]);
+        $this->assertStringContainsString('not a map', $errors[0]);
+    }
+
     public function test_schema_keys_must_be_snake_case(): void
     {
         $errors = $this->validator->validateSchema(['Bad Key' => ['type' => 'int', 'label' => 'x']]);

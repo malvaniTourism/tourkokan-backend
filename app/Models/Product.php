@@ -26,7 +26,7 @@ class Product extends Model
      */
     public const UNITS = [
         'per_night', 'per_person', 'per_plate', 'per_kg',
-        'per_hour', 'per_piece', 'per_package',
+        'per_hour', 'per_piece', 'per_package', 'per_dozen',
     ];
 
     /**

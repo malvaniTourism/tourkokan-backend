@@ -45,6 +45,7 @@ class CategoryListMatchesCountTest extends ApiTestCase
         $view        = $this->category('Kokan View', 'kokan_view');
 
         $this->tourOperator   = $this->category('Tour Operator', 'tour_operator', $tour);
+        $this->tourOperator->update(['is_business' => true]); // what a business registers under
         $this->railwayStation = $this->category('Railway Station', 'railway_station', $transport);
         $this->temple         = $this->category('Temple', 'temple', $view);
         $this->village        = $this->category('Village', 'village', $destination);

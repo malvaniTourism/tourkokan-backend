@@ -30,7 +30,7 @@ class VendorSiteFieldWhitelistTest extends ApiTestCase
         $this->vendor     = $this->userWithRole('vendor');
         $this->malvan     = $this->town('Malvan');
         $this->restaurant = Category::create([
-            'name' => 'Restaurant', 'mr_name' => 'उपहारगृह', 'code' => 'restaurant', 'icon' => '', 'status' => true,
+            'name' => 'Restaurant', 'mr_name' => 'उपहारगृह', 'code' => 'restaurant', 'icon' => '', 'status' => true, 'is_business' => true,
         ]);
     }
 
