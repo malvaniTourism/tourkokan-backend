@@ -41,7 +41,7 @@ Smallest first. One ticket at a time: build, test, merge into `test`, then the n
 10. **TK-19 + TK-20 · Place and bus stop positions**: TK-20 built 19 Dec (`routes:place-stops`); TK-19's placeholder review is a server step for you.
 11. **TK-18 · Release**: last.
 
-**Not now:** TK-25 housekeeping, TK-30 place content. **Removed:** TK-16, TK-17.
+**Later:** TK-36 Android 16 Live Update for the bus ride (after TK-34 ships). **Not now:** TK-25 housekeeping, TK-30 place content. **Removed:** TK-16, TK-17.
 
 ---
 
@@ -280,7 +280,12 @@ The traveller builds the whole trip by hand: shortlist places, contact the vendo
 - Deploy: run `routes:link-depots` (dry run, then `--force`) on each server after pulling.
 - Side issue found: Devgad's town site is marked `Depo`, which keeps it off publicPlaces and the website. **Fixed 21 Dec** (backend `94d03b7`, on api-test): towns (city or district) are listed even when they're a stop or depot. Devgad must stay `Depo`, because the bus From/To search only lists Stop and Depo sites. Note: the depot sites ("Devgad ST Depot" and the others) have no stop type, so they're in publicPlaces too and get a bare website page.
 
-### TK-34 · Alert me before my stop, and where am I on this route — `Later` (agreed 21 Dec 2026)
+### TK-34 · Alert me before my stop, and where am I on this route — `Built` (agreed 21 Dec 2026, built 24 Dec 2026)
+
+**Built 24 Dec 2026** (backend and app branches `feat/stop-alert`, merged into `test`):
+- Backend: each stop's position and whether it's an estimate, in the offline timetable and on the route page (`REVISION` 1, so phones download the timetable again).
+- App: Alert me on the route page, early and final alarms, arrived, missed-stop and wrong-bus warnings, timetable fallback when GPS is lost or a stop has no position, carries on after Android stops the app (on next open), a delivery-style notification (progress bar, next stop, stops to come) and a live card on the home screen.
+- Tested on the emulator along route 1551 (Kalsuli Post → Halwal Giran). Still to do: a real ride with a QA build (locked, on silent), the Play Console foreground-service declaration and video, and the add-ons in the spec. Tapping the notification opens the home screen, not the route page.
 
 A traveller new to the area marks their stop instead of asking the conductor, and the phone warns them before it comes.
 
@@ -302,4 +307,15 @@ A traveller new to the area marks their stop instead of asking the conductor, an
 - MSRTC tracks its buses by GPS and shows them in its own app, but has no public API.
 - Option: crowdsource. Travellers using TK-34 choose to share "I'm on this bus", and others on that route see it. Needs many riders first, opt-in and privacy care, a server endpoint for the positions, and handling of wrong data (someone on the wrong bus, or getting off).
 - Revisit once TK-34 has regular users.
+
+### TK-36 · Bus ride as an Android 16 Live Update — `Later` (24 Dec 2026)
+
+The newest form of a delivery-tracker update, for a running TK-34 stop alert: a small chip in the status bar ("🚌 9 min") outside the notification shade, and the ride promoted on the lock screen.
+
+- TK-34 already shows the ride in its notification on every Android phone: stop and minutes left, a progress bar, the next stop, and the stops to come with their times. It also shows a live card on the home screen. This ticket adds only the Android 16 extras.
+- Needs `Notification.ProgressStyle` with promoted-ongoing set, plus the `POST_PROMOTED_NOTIFICATIONS` permission. Notifee doesn't support these yet, so it needs a small native Android module that posts the ride notification itself. The foreground service stays on notifee.
+- Works only on Android 16 phones (recent Pixels, Samsung One UI 8). Older phones keep TK-34's notification.
+- Android decides whether a notification may be promoted (no custom colours or views, the ongoing flag, a title), so the ride notification has to meet its rules.
+- iPhone's equivalent (Live Activities) needs an Apple developer account; not planned.
+- Effort: about 1–2 days, plus testing on an Android 16 phone.
 

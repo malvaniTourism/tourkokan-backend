@@ -21,6 +21,13 @@ class TimetableExport
 {
     public const FORMAT = 2;
 
+    /**
+     * Bumped when a field is added at the end of a row, so phones holding the
+     * older rows download again. FORMAT stays, so older apps still read it.
+     * 1: stop positions on sites (TK-34).
+     */
+    public const REVISION = 1;
+
     public function version(): string
     {
         $routes = DB::table('routes')->selectRaw('COUNT(*) AS n, MAX(updated_at) AS at')->first();
@@ -34,6 +41,7 @@ class TimetableExport
 
         return substr(sha1(implode('|', [
             self::FORMAT,
+            self::REVISION,
             $routes->n, $routes->at,
             $stops->n, $stops->at,
             $sites->n, $sites->at,
@@ -76,18 +84,19 @@ class TimetableExport
         $sites = DB::table('sites')
             ->whereIn('id', $siteIds)
             ->orderBy('id')
-            ->get(['id', 'name', 'mr_name', 'locality']);
+            ->get(['id', 'name', 'mr_name', 'locality', 'latitude', 'longitude', 'meta_data']);
 
         return [
             'version' => $version,
             'format' => self::FORMAT,
             'fields' => [
-                'sites' => ['id', 'name', 'mr_name', 'locality'],
+                'sites' => ['id', 'name', 'mr_name', 'locality', 'lat', 'lng', 'approx'],
                 'routes' => ['id', 'name', 'source_id', 'destination_id', 'bus_type', 'start_time', 'end_time', 'bus_color'],
                 'stops' => ['route_id', 'serial_no', 'site_id', 'arr_time', 'dept_time', 'distance'],
             ],
             'sites' => $sites->map(fn ($s) => [
                 (int) $s->id, $s->name, $s->mr_name, $s->locality,
+                ...self::position($s->latitude, $s->longitude, $s->meta_data),
             ])->values()->all(),
             'routes' => $routes->map(fn ($r) => [
                 (int) $r->id, $r->name, (int) $r->source_place_id, (int) $r->destination_place_id,
@@ -100,6 +109,24 @@ class TimetableExport
                 is_numeric($s->distance) ? round((float) $s->distance, 2) : null,
             ])->values()->all(),
         ];
+    }
+
+    /**
+     * A stop's position for the stop alert (TK-34): [lat, lng, approx].
+     * approx is true when the position is an estimate from the route's
+     * neighbours or the road (meta_data.position.source), so the app widens
+     * its final alert. [null, null, null] when the stop has no position.
+     *
+     * @param  array|string|null  $meta  meta_data, as stored or as cast
+     */
+    public static function position($lat, $lng, $meta): array
+    {
+        if (! is_numeric($lat) || ! is_numeric($lng) || ((float) $lat == 0.0 && (float) $lng == 0.0)) {
+            return [null, null, null];
+        }
+        $meta = is_array($meta) ? $meta : (json_decode((string) $meta, true) ?: []);
+
+        return [round((float) $lat, 6), round((float) $lng, 6), isset($meta['position']['source'])];
     }
 
     /** The bus type's colour ("#c42a2e"), kept in its meta_data as [{"color_code": …}]. */
