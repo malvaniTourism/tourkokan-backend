@@ -18,6 +18,6 @@ return [
         'googleAuth',
         'advertisingPackages',
         'eventTypeDD',
-        'publicPlaces', 'publicRoutes',
+        'publicPlaces', 'publicRoutes', 'publicEvents',
     ]
 ];
