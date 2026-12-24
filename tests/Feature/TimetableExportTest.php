@@ -77,8 +77,55 @@ class TimetableExportTest extends ApiTestCase
         $this->assertNull($data['stops'][2][4]);
 
         $kudal = collect($data['sites'])->firstWhere(0, $route->source_place_id);
-        $this->assertSame([$route->source_place_id, 'Kudal', 'Kudal (mr)', 'kudal'], $kudal);
+        $this->assertSame([$route->source_place_id, 'Kudal', 'Kudal (mr)', 'kudal', null, null, null], $kudal);
         $this->assertCount(3, $data['sites']);
+    }
+
+    public function test_each_stop_says_where_it_is_and_whether_that_is_an_estimate(): void
+    {
+        $route = $this->route();
+        Site::find($route->source_place_id)->forceFill(['latitude' => 16.0091234, 'longitude' => 73.6876543])->save();
+        Site::where('name', 'Kasal')->first()->forceFill([
+            'latitude' => 16.08, 'longitude' => 73.66,
+            'meta_data' => ['position' => ['source' => 'road_distance']],
+        ])->save();
+
+        $data = $this->ask('timetable');
+        $sites = collect($data['sites'])->keyBy(0);
+
+        $this->assertSame(['id', 'name', 'mr_name', 'locality', 'lat', 'lng', 'approx'], $data['fields']['sites']);
+        $this->assertSame([16.009123, 73.687654, false], array_slice($sites[$route->source_place_id], 4));
+        $this->assertTrue($sites[Site::where('name', 'Kasal')->value('id')][6]);
+        // Malvan has no position.
+        $this->assertSame([null, null, null], array_slice($sites[$route->destination_place_id], 4));
+    }
+
+    public function test_a_moved_stop_changes_the_version(): void
+    {
+        $route = $this->route();
+        $before = $this->ask('timetableVersion')['version'];
+
+        $this->travel(1)->minutes();
+        Site::find($route->destination_place_id)->forceFill(['latitude' => 16.06, 'longitude' => 73.47])->save();
+
+        $this->assertNotSame($before, $this->ask('timetableVersion')['version']);
+    }
+
+    public function test_the_route_page_gets_each_stops_position_but_not_its_meta_data(): void
+    {
+        $route = $this->route();
+        Site::where('name', 'Kasal')->first()->forceFill([
+            'latitude' => 16.08, 'longitude' => 73.66,
+            'meta_data' => ['position' => ['source' => 'route_neighbours'], 'aliases' => ['Kasal Bazar']],
+        ])->save();
+
+        $stops = $this->ask('getRouteStops?route_id='.$route->id);
+
+        $this->assertSame(['lat' => 16.08, 'lng' => 73.66, 'approx' => true], $stops[1]['site']['position']);
+        $this->assertNull($stops[2]['site']['position']);
+        $this->assertArrayNotHasKey('meta_data', $stops[1]['site']);
+        $this->assertArrayNotHasKey('latitude', $stops[1]['site']);
+        $this->assertSame('Kasal', $stops[1]['site']['name']);
     }
 
     public function test_a_route_carries_its_bus_type_colour(): void
