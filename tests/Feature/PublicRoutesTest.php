@@ -77,6 +77,6 @@ class PublicRoutesTest extends ApiTestCase
 
     public function test_pages_are_capped(): void
     {
-        $this->assertApiFailure($this->getJson('/api/v2/publicRoutes?per_page=301'));
+        $this->assertApiFailure($this->getJson('/api/v2/publicRoutes?per_page=101'));
     }
 }

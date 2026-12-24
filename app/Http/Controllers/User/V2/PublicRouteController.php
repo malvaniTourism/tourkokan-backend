@@ -17,8 +17,12 @@ use Illuminate\Support\Facades\Validator;
  */
 class PublicRouteController extends BaseController
 {
-    /** A whole website build in a handful of requests. */
-    private const MAX_PER_PAGE = 300;
+    /**
+     * Each trip brings its stops (about 23), so a page is heavy: 300 trips took
+     * the Octane worker over its memory limit and answered 502. 100 is about
+     * 300 KB and six seconds, and a website build reads it in 14 requests.
+     */
+    private const MAX_PER_PAGE = 100;
 
     public function index(Request $request)
     {
