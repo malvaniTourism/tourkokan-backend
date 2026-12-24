@@ -211,6 +211,8 @@ Route::group(['middleware' => 'premiddleware', 'prefix' => 'v2'], function ($rou
     Route::get('publicPlaces', [PublicPlaceController::class, 'index'])->middleware('throttle:public');
     // The bus timetable anyone may read, for the website's route pages.
     Route::get('publicRoutes', [\App\Http\Controllers\User\V2\PublicRouteController::class, 'index'])->middleware('throttle:public');
+    // Events anyone may read, for the website's event pages.
+    Route::get('publicEvents', [\App\Http\Controllers\User\V2\PublicEventController::class, 'index'])->middleware('throttle:public');
     Route::get('advertisingPackages', function () {
         $packages = \App\Models\BannerPackage::where('is_active', true)->orderBy('price')->get();
         return response()->json(['success' => true, 'data' => $packages]);
