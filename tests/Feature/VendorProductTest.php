@@ -97,6 +97,15 @@ class VendorProductTest extends ApiTestCase
         $this->assertSame('draft', $response->json('data.status'));
     }
 
+    public function test_a_product_can_be_priced_per_dozen(): void
+    {
+        // the app's form has always offered "per dozen" (mangoes are sold by the dozen)
+        $this->assertApiSuccess($this->addProduct(['unit' => 'per_dozen']));
+
+        $this->assertSame('per_dozen', Product::first()->unit);
+        $this->assertApiFailure($this->addProduct(['name' => 'Another room', 'unit' => 'per_crate']), 422);
+    }
+
     public function test_a_new_product_always_gets_a_default_variant_carrying_the_price(): void
     {
         // R1 — price must live on a variant so a future per-date override has somewhere to

@@ -57,9 +57,9 @@ trait SharesPlaces
         $food        = $parent('food', 'Food', true);
         $destination = $parent('destination', 'Destination');
 
-        $child = fn (Category $under, string $code, string $name, string $mr, bool $live = true) => Category::create([
+        $child = fn (Category $under, string $code, string $name, string $mr, bool $live = true, bool $business = false) => Category::create([
             'name' => $name, 'mr_name' => $mr, 'code' => $code, 'icon' => '', 'status' => $live,
-            'parent_id' => $under->id,
+            'parent_id' => $under->id, 'is_business' => $business,
         ]);
 
         return [
@@ -67,7 +67,7 @@ trait SharesPlaces
             'temple'     => $child($kokanView, 'temple', 'Temple', 'मंदिर'),
             'retired'    => $child($kokanView, 'old_view', 'Old View', 'जुने दृश्य', false),
             'msrtc'      => $child($transport, 'msrtc', 'Bus Stop', 'बस थांबा'),
-            'restaurant' => $child($food, 'restaurant', 'Restaurant', 'उपहारगृह'),
+            'restaurant' => $child($food, 'restaurant', 'Restaurant', 'उपहारगृह', business: true),
             // Before ApiTestCase::town(), which reuses whatever `village` exists.
             'village'    => $child($destination, 'village', 'Village', 'गाव'),
             'area'       => $child($destination, 'area', 'Area', 'वाडी'),
