@@ -2,41 +2,32 @@
 
 One ticket per item from the "Tourkokan Bug + Features" note (tablet Notes, 16 Dec 2026), plus work left open from earlier sessions. Update a ticket's status here when it moves.
 
-Last updated: 24 Dec 2026.
+Last updated: 31 Dec 2026.
 
 **Statuses:** `Released` = on `master` (prod) · `Later` = agreed, after the current work · `Not now` = parked · `Built` = coded, tested and merged into `test`, not yet on `master` · `On a branch` = coded and tested, not merged into `test` · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
 
-**Where the built work lives** (24 Dec 2026)
+**Where the built work lives** (31 Dec 2026)
 
 Everything merged into `test` up to the 19 Dec release is on `master`. What is not:
 
 | Repo | Branch | State |
 |---|---|---|
-| `tourkokan-backend` | `test` | 7 commits not on `master`: TK-20, TK-34, TK-37, TK-38 |
+| `tourkokan-backend` | `test` | TK-20, TK-34, TK-37, TK-38, TK-41; deployed to api-test with TK-41's migrations; not on `master` |
 | `tourkokan-backend` | `release/public-endpoints` | TK-37 and TK-38 endpoints only, cut from `master`, pushed; merge into `master` to ship them alone |
-| `tourkokan-backend` | `feat/tour-gaps` | TK-41, not merged |
-| `tourkokan` (website) | `test` | TK-37, TK-38 and the SEO fixes, deployed to test.tourkokan.com, not on `master` |
-| `tourkokan` (website) | `feat/open-route-after-install`, `feat/tour-gaps` | TK-39, TK-41, not merged |
-| `tourkokan-v2` (app) | `test` | TK-34, not on `master` or in a build |
-| `tourkokan-v2` (app) | `feat/open-route-after-install`, `feat/tour-gaps` | TK-39, TK-41, not merged |
-| `admin-panel` | `test` | bus stop type dropdown (TK-20), not on `master` |
-| `admin-panel` | `feat/tour-gaps` | TK-41, not merged |
-
----|---|---|
-| `tourkokan-v2` (app) | `feat/map-polish` | merged into `test` (17 Dec), not on api-test or in a build yet |
-| `tourkokan-backend` | `fix/note-items` | merged into `test` (17 Dec), not deployed to api-test yet |
+| `tourkokan` (website) | `test` | TK-37, TK-38, TK-39, TK-41 and the SEO fixes, deployed to test.tourkokan.com, not on `master` |
+| `tourkokan-v2` (app) | `test` | TK-34, TK-39, TK-41, TK-43, TK-44; in test builds only, not on `master` or in a store build |
+| `admin-panel` | `test` | TK-20, TK-41, not on `master` |
 
 ---
 
-## Order of work (updated 24 Dec 2026)
+## Order of work (updated 31 Dec 2026)
 
 **Released 19 Dec** (on `master`): TK-01 to TK-08, TK-10 to TK-15, TK-21 a–c, TK-22, TK-23, TK-31, TK-32, TK-33. TK-18 is done with it.
 
 **Now**
 1. **TK-37 + TK-38 · Website bus and event pages**: on test.tourkokan.com. Ship: merge `release/public-endpoints` into backend `master`, deploy, then build the website for prod.
-2. **TK-41 · Tour gaps**: on `feat/tour-gaps` branches in all four repos. Merge into `test`, run its migrations on api-test.
-3. **TK-39 · Open the route in the app after install**: on `feat/open-route-after-install`; needs a new app build to work.
-4. **TK-20 + TK-34**: on `test`; next full release and app build.
+2. **TK-43 · Kokan Budy**: on app `test`. Check it on a phone or tablet; a Malvani speaker checks the Malvani lines; decide on a real male Marathi voice.
+3. **TK-20, TK-34, TK-39, TK-41, TK-44**: on `test`; next full release and app build (TK-39 needs the build to work).
 
 **Waiting on your look**
 - **TK-40 · Tour packages rail on the home screen**: design shown 24 Dec; build once approved.
@@ -334,14 +325,14 @@ The newest form of a delivery-tracker update, for a running TK-34 stop alert: a 
 ### TK-38 · Event pages on the website — `Built` (24 Dec)
 - Backend: public events `GET v2/publicEvents` (approved, not older than 60 days, no phones or emails). Website: a page per event with Event markup, in the sitemap. None show until prod has approved events.
 
-### TK-39 · The app opens on the website's route — `On a branch` (`feat/open-route-after-install`, web and app, 24 Dec)
+### TK-39 · The app opens on the website's route — `Built` (merged into `test`, web and app, 24 Dec)
 - Installed: on Android the button is an intent link that opens `tourkokan://route?from=…&to=…`, falling back to Play. Fresh install: the route travels in the Play install referrer and opens once the traveller is past the intro and sign-in (kept 24 hours).
 - Not tried on a phone or a real Play install yet. Needs a new app build; the website part is safe to ship first.
 
 ### TK-40 · Tour packages rail on the home screen — `Needs decision` (design shown 24 Dec)
 - Under "Trending in Sindhudurg": title, "See all" (Experiences, tours only) and cards with photo, duration badge (3D / 2N, Day trip), Featured pill, name, operator with a verified tick, departure days, start point and "from ₹ / person". Featured tours first. Hidden when there are none.
 
-### TK-41 · Tour gaps: Marathi choices, per dozen, business categories — `On a branch` (`feat/tour-gaps`, all four repos, 24 Dec)
+### TK-41 · Tour gaps: Marathi choices, per dozen, business categories — `Built` (merged into `test` in all four repos, on api-test, 24 Dec)
 - A tour's choices (departure days, what's included, guide languages, difficulty) carry Marathi names (`mr_options` in the schema); the app shows them in Marathi, stored values stay English. Admin's schema builder keeps them and has a box for them. Migration `2026_12_24_000001`.
 - `per_dozen` is a product unit (migration `2026_12_24_000002`); the website's product form offers it too.
 - A business registers only under a category the business picker offers; the app's form now uses that list (it listed every category). A listing keeps the categories it already has when edited.
@@ -350,3 +341,12 @@ The newest form of a delivery-tracker update, for a running TK-34 stop alert: a 
 ### TK-42 · Marathi website pages with their own URLs — `Later`
 - Today the language switch is in the browser only, so Marathi searches can't land on a Marathi page. Needs a plan: it changes how the site is built on Cloudflare.
 
+### TK-43 · Kokan Budy: a translator and ready phrases for travellers — `Built` (app `test`, 31 Dec)
+- For travellers who don't know Marathi. Side menu → Kokan Budy, and an "Ask Kokan Budy" button on the bus timetable, route results, place and business pages and product pages (opens the ready phrases for that page, destination filled in).
+- **Translate tab (first):** speak or type in one of 24 languages and get the Marathi, with Play, Show (full-screen card) and the Marathi read back into the traveller's language to check the meaning; swap for the other person's Marathi reply. On the phone with Google ML Kit, offline once the language packs (about 30 MB each) are downloaded. Speech needs the phone's speech service. Android only: the library has no working iPhone side, so iPhone shows the ready phrases only.
+- **Ready phrases tab:** 113 phrases in eight categories, in Marathi or Malvani, each shown in the traveller's language (translated on the phone once and kept). Fare and time questions go through a check screen and a full-screen card the other person answers with हो / नाही; the last 15 cards are kept on the phone (Recent).
+- **Voice:** fixed, no settings: Google's male Hindi voice 1 (`hi-in-x-hid`, then voice 2 `hie`) at 0.8 speed, because phones ship only a female Marathi voice. Without them, the Marathi or Hindi voice a little deeper.
+- **Open:** the Malvani lines are drafts for a native speaker to check; a true male Marathi voice needs recorded or cloud audio (Google Chirp 3 HD, Azure Manohar, Sarvam, or AI4Bharat's free "Sanjay" to pre-record the phrases); the latest build is checked on the emulator only; the APK grows about 16 MB per device type for the translator.
+
+### TK-44 · Test or local tag on the home screen — `Built` (app `test`, 24 Dec)
+- The home screen's top bar shows an amber TEST pill when the build talks to api-test and a purple LOCAL pill for a local backend. A prod build shows nothing.
