@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Route;
 use App\Models\Site;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -41,6 +42,36 @@ class NextDepartures
     public const ALIASES = [
         'Vengurla' => ['Vengurle'],
     ];
+
+    /**
+     * The route query the departures board is drawn from: each route with its
+     * stops, where it starts and ends, and its bus type, so a row opens on the
+     * timetable. Shared by the landing page and a place's page (getSite).
+     */
+    public function query(): Builder
+    {
+        return Route::with([
+            'routeStops:id,serial_no,route_id,site_id,arr_time,dept_time,total_time,delayed_time,distance',
+            'routeStops.site:id,name,mr_name',
+            'routeStops.site.categories:id,name,mr_name,icon',
+            'sourcePlace:id,name,mr_name',
+            'sourcePlace.categories:id,name,mr_name,icon',
+            'destinationPlace:id,name,mr_name',
+            'destinationPlace.categories:id,name,mr_name,icon',
+            'busType:id,type,logo,meta_data',
+        ])->select(
+            'routes.id',
+            'source_place_id',
+            'destination_place_id',
+            'bus_type_id',
+            'name',
+            'start_time',
+            'end_time',
+            'total_time',
+            'delayed_time',
+            DB::raw('ROUND((SELECT MAX(distance) FROM route_stops WHERE route_id = routes.id), 2) AS distance')
+        );
+    }
 
     /**
      * The routes leaving next, each with a `departure`: when (`time`, and

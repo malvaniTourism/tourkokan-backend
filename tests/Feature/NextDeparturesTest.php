@@ -267,4 +267,61 @@ class NextDeparturesTest extends ApiTestCase
 
         $this->assertFalse($response->json('success'));
     }
+
+    /** A place's page as the app asks for it at `$at` on 12 Dec 2026. */
+    private function sitePage(Site $site, ?string $at = '08:00:00')
+    {
+        return $this->actingAs($this->traveller, 'api')->postJson('/api/v2/getSite', array_filter([
+            'id'       => $site->id,
+            'datetime' => $at ? '2026-12-12 ' . $at : null,
+        ]));
+    }
+
+    public function test_a_places_page_lists_the_next_buses_leaving_it(): void
+    {
+        $this->route('Malvan To Devgad Via Are Fata', [[$this->malvanStand, '09:30:00', 0], [$this->devgad, '12:35:00', 98.3]], '12:35:00');
+        $this->route('Malvan To Kudal', [[$this->malvan, '08:15:00', 0], [$this->site('Kudal'), '09:15:00', 30]], '09:15:00');
+        // Already gone at 08:00.
+        $this->route('Malvan To Achra', [[$this->malvan, '07:00:00', 0], [$this->site('Achra'), '08:00:00', 20]], '08:00:00');
+
+        $routes = $this->assertApiSuccess($this->sitePage($this->malvan))->json('data.routes');
+
+        $this->assertSame(['08:15', '09:30'], array_column(array_column(array_slice($routes, 0, 2), 'departure'), 'time'));
+        // Few left today, so tomorrow's first bus tops the list up, as on home.
+        $this->assertSame('07:00', $routes[2]['departure']['time']);
+        $this->assertTrue($routes[2]['departure']['tomorrow']);
+        // The same board as the home screen's for Malvan: same buses, same shape.
+        $this->assertSame($this->routes($this->malvan), $routes);
+        $this->assertSame('Malvan To Devgad Via Are Fata', $routes[1]['name']);
+        $this->assertSame($this->malvanStand->id, $routes[1]['departure']['stop_id']);
+        $this->assertCount(2, $routes[1]['route_stops']);
+    }
+
+    public function test_a_place_with_no_bus_of_its_own_has_an_empty_board(): void
+    {
+        $this->route('Malvan To Kudal', [[$this->malvan, '08:15:00', 0], [$this->site('Kudal'), '09:15:00', 30]], '09:15:00');
+        $fort = $this->site('Sindhudurg Fort');
+
+        $response = $this->assertApiSuccess($this->sitePage($fort));
+
+        $this->assertSame([], $response->json('data.routes'));
+    }
+
+    public function test_without_a_time_a_places_page_sends_no_buses(): void
+    {
+        $this->route('Malvan To Kudal', [[$this->malvan, '08:15:00', 0], [$this->site('Kudal'), '09:15:00', 30]], '09:15:00');
+
+        $response = $this->assertApiSuccess($this->sitePage($this->malvan, null));
+
+        $this->assertArrayNotHasKey('routes', $response->json('data'));
+        $this->assertSame('Malvan', $response->json('data.name'));
+    }
+
+    public function test_a_places_page_refuses_a_malformed_time(): void
+    {
+        $response = $this->actingAs($this->traveller, 'api')
+            ->postJson('/api/v2/getSite', ['id' => $this->malvan->id, 'datetime' => '10:00']);
+
+        $this->assertFalse($response->json('success'));
+    }
 }

@@ -15,10 +15,8 @@ use App\Models\City;
 use App\Models\Blog;
 use App\Models\Favourite;
 use App\Models\PlaceCategory;
-use App\Models\Route;
 use App\Models\Site;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use App\Models\Gallery;
 use App\Models\AdminMessage;
@@ -156,27 +154,7 @@ class LandingPageController extends BaseController
         $categorySites = $this->siteService->getTrending($request->filled('site_id') ? $request->site_id : null);
 
         #Routes
-        $routeQuery = Route::with([
-            'routeStops:id,serial_no,route_id,site_id,arr_time,dept_time,total_time,delayed_time,distance',
-            'routeStops.site:id,name,mr_name',
-            'routeStops.site.categories:id,name,mr_name,icon',
-            'sourcePlace:id,name,mr_name',
-            'sourcePlace.categories:id,name,mr_name,icon',
-            'destinationPlace:id,name,mr_name',
-            'destinationPlace.categories:id,name,mr_name,icon',
-            'busType:id,type,logo,meta_data'
-        ])->select(
-            'routes.id',
-            'source_place_id',
-            'destination_place_id',
-            'bus_type_id',
-            'name',
-            'start_time',
-            'end_time',
-            'total_time',
-            'delayed_time',
-            DB::raw('ROUND((SELECT MAX(distance) FROM route_stops WHERE route_id = routes.id), 2) AS distance')
-        );
+        $routeQuery = $this->nextDepartures->query();
 
         $routes = $request->filled('datetime')
             ? $this->nextDepartures->routes(
