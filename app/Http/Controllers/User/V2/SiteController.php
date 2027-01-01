@@ -9,7 +9,9 @@ use App\Models\Category;
 use App\Rules\BusinessCategory;
 use App\Rules\Town;
 use App\Support\NameSearch;
+use App\Services\NextDepartures;
 use App\Services\SiteService;
+use Carbon\Carbon;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -19,8 +21,10 @@ use Illuminate\Validation\Rule;
 
 class SiteController extends BaseController
 {
-    public function __construct(protected SiteService $siteService)
-    {
+    public function __construct(
+        protected SiteService $siteService,
+        protected NextDepartures $nextDepartures,
+    ) {
         $this->middleware('auth:api');
     }
 
@@ -58,6 +62,9 @@ class SiteController extends BaseController
             'id' => ['required', Rule::exists('sites', 'id')->where(
                 fn ($q) => $q->whereIn('id', Site::visibleTo($user_id)->select('id'))
             )],
+            // The traveller's own clock, as the landing page takes it: with it,
+            // `routes` are the next buses leaving this place (NextDepartures).
+            'datetime' => 'sometimes|required|date_format:Y-m-d H:i:s',
         ]);
 
         if ($validator->fails()) {
@@ -112,6 +119,16 @@ class SiteController extends BaseController
 
         $city->setAttribute('trending',  $this->siteService->getTrending($request->id));
         $city->setAttribute('hot_sites', $this->siteService->getHotSites($request->id));
+
+        // The departures board the home screen shows, for this place: empty
+        // when none of its stops has a bus with a time.
+        if ($request->filled('datetime')) {
+            $city->setAttribute('routes', $this->nextDepartures->routes(
+                $this->nextDepartures->query(),
+                $city,
+                Carbon::createFromFormat('Y-m-d H:i:s', $request->datetime)
+            ));
+        }
 
         $request->attributes->set('log_entity_type', 'site');
         $request->attributes->set('log_entity_id',   $city->id);
