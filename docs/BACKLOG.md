@@ -2,32 +2,33 @@
 
 One ticket per item from the "Tourkokan Bug + Features" note (tablet Notes, 16 Dec 2026), plus work left open from earlier sessions. Update a ticket's status here when it moves.
 
-Last updated: 31 Dec 2026.
+Last updated: 1 Jan 2027.
 
 **Statuses:** `Released` = on `master` (prod) · `Later` = agreed, after the current work · `Not now` = parked · `Built` = coded, tested and merged into `test`, not yet on `master` · `On a branch` = coded and tested, not merged into `test` · `Kept aside` = decided not to do now · `Needs decision` = waiting on a choice · `To do` = agreed, not started.
 
-**Where the built work lives** (31 Dec 2026)
+**Where the built work lives** (1 Jan 2027)
 
 Everything merged into `test` up to the 19 Dec release is on `master`. What is not:
 
 | Repo | Branch | State |
 |---|---|---|
-| `tourkokan-backend` | `test` | TK-20, TK-34, TK-37, TK-38, TK-41; deployed to api-test with TK-41's migrations; not on `master` |
+| `tourkokan-backend` | `test` | TK-20, TK-34, TK-37, TK-38, TK-41, TK-45, TK-47; TK-41 deployed to api-test with its migrations; TK-45 and TK-47 need a deploy (and `php artisan sites:import-emergency`); not on `master` |
 | `tourkokan-backend` | `release/public-endpoints` | TK-37 and TK-38 endpoints only, cut from `master`, pushed; merge into `master` to ship them alone |
 | `tourkokan` (website) | `test` | TK-37, TK-38, TK-39, TK-41 and the SEO fixes, deployed to test.tourkokan.com, not on `master` |
-| `tourkokan-v2` (app) | `test` | TK-34, TK-39, TK-41, TK-43, TK-44; in test builds only, not on `master` or in a store build |
+| `tourkokan-v2` (app) | `test` | TK-34, TK-39, TK-41, TK-43 to TK-48; in test builds only, not on `master` or in a store build |
 | `admin-panel` | `test` | TK-20, TK-41, not on `master` |
 
 ---
 
-## Order of work (updated 31 Dec 2026)
+## Order of work (updated 1 Jan 2027)
 
 **Released 19 Dec** (on `master`): TK-01 to TK-08, TK-10 to TK-15, TK-21 a–c, TK-22, TK-23, TK-31, TK-32, TK-33. TK-18 is done with it.
 
 **Now**
 1. **TK-37 + TK-38 · Website bus and event pages**: on test.tourkokan.com. Ship: merge `release/public-endpoints` into backend `master`, deploy, then build the website for prod.
 2. **TK-43 · Kokan Budy**: on app `test`. Check it on a phone or tablet; a Malvani speaker checks the Malvani lines; decide on a real male Marathi voice.
-3. **TK-20, TK-34, TK-39, TK-41, TK-44**: on `test`; next full release and app build (TK-39 needs the build to work).
+3. **TK-20, TK-34, TK-39, TK-41, TK-44 to TK-48**: on `test`; next full release and app build (TK-39 needs the build to work). Deploy api-test for TK-45 and TK-47 and run `php artisan sites:import-emergency` there.
+4. **TK-49 · Weekly or monthly email to users**: plan it next (note item 20).
 
 **Waiting on your look**
 - **TK-40 · Tour packages rail on the home screen**: design shown 24 Dec; build once approved.
@@ -346,7 +347,30 @@ The newest form of a delivery-tracker update, for a running TK-34 stop alert: a 
 - **Translate tab (first):** speak or type in one of 24 languages and get the Marathi, with Play, Show (full-screen card) and the Marathi read back into the traveller's language to check the meaning; swap for the other person's Marathi reply. On the phone with Google ML Kit, offline once the language packs (about 30 MB each) are downloaded. Speech needs the phone's speech service. Android only: the library has no working iPhone side, so iPhone shows the ready phrases only.
 - **Ready phrases tab:** 113 phrases in eight categories, in Marathi or Malvani, each shown in the traveller's language (translated on the phone once and kept). Fare and time questions go through a check screen and a full-screen card the other person answers with हो / नाही; the last 15 cards are kept on the phone (Recent).
 - **Voice:** fixed, no settings: Google's male Hindi voice 1 (`hi-in-x-hid`, then voice 2 `hie`) at 0.8 speed, because phones ship only a female Marathi voice. Without them, the Marathi or Hindi voice a little deeper.
+- **1 Jan:** on place pages "Ask Kokan Budy" is in the footer (gold button beside Directions; a gold icon on business and government pages) instead of floating over it, with a "Going to {place}?" card after About whose three questions open with the place filled in. The home card reads "Can't speak Marathi?" in English in every app language. A phrase with an empty blank can't be played until the blank is filled. Checked on the tablet.
 - **Open:** the Malvani lines are drafts for a native speaker to check; a true male Marathi voice needs recorded or cloud audio (Google Chirp 3 HD, Azure Manohar, Sarvam, or AI4Bharat's free "Sanjay" to pre-record the phrases); the latest build is checked on the emulator only; the APK grows about 16 MB per device type for the translator.
 
 ### TK-44 · Test or local tag on the home screen — `Built` (app `test`, 24 Dec)
 - The home screen's top bar shows an amber TEST pill when the build talks to api-test and a purple LOCAL pill for a local backend. A prod build shows nothing.
+
+### TK-45 · Emergency screen has data — `Built` (backend and app `test`, 1 Jan)
+- **Note item 17.** The screen lists places in the "emergency" category, and prod had none, so it said "No contacts available".
+- **Backend:** `php artisan sites:import-emergency` loads 86 official Sindhudurg emergency contacts (police stations, hospitals, fire, district control rooms) as approved places. Run it on api-test and prod after the deploy.
+- **App:** the helplines tab always shows, led by 112; wrong numbers fixed (Elderline 14567, district disaster control 1077); contacts on the first page can be called and get directions; labels translated.
+
+### TK-46 · Maps open faster — `Built` (app `test`, 1 Jan)
+- **Note item 16.** Drawer map is up at once with the towns the phone kept; the place search map stays up while searching and frames the places in Sindhudurg; List / Map switches keep the map instead of building a new one; maps that can't be moved (place page) are drawn as a picture on Android; trip maps open on their stops; a map opens in the stored Map / Satellite look.
+- **Not checked:** the trip place picker and trip maps on a device, satellite kept after a restart, iPhone.
+
+### TK-47 · Next buses on place pages — `Built` (backend and app `test`, 1 Jan)
+- `getSite` takes the phone's time (`datetime`), as the landing page does, and then answers with `routes`: the next buses leaving that place, in the home board's shape (shared `NextDepartures::query()`). Without a time it answers as before.
+- The app shows the home screen's departures board on town, attraction and government pages, after the Kokan Budy card, without "Change". A place with no bus of its own shows no board. Checked on the tablet against a local backend (Kudal); the test app shows it once api-test has the backend.
+
+### TK-48 · App polish, 1 Jan — `Built` (app `test`, 1 Jan)
+- The launcher icon is round again: the Android icons had been stretched from the 382×415 logo, so the badge looked squashed (note: "app icon compressed").
+- The full-screen splash ad fits a narrow or split-screen window, and its close button is always on screen and closes it.
+- The home search box has no drop shadow (note item 10); the Kokan Budy mic button is flat.
+- Sign-in screen: "Sun, Sand & Serenity" is the animated coral script again (as before the 19 Dec redesign), and the table's "Guest" / "Signed in" are no longer in capitals.
+
+### TK-49 · Weekly or monthly email to users — `To do` (plan first)
+- **Note item 20.** New places, events and greetings by email. Needs a plan: who gets it and how they opt out, what goes in it, how it is sent and scheduled.
