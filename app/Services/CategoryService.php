@@ -40,7 +40,14 @@ class CategoryService
         ];
 
         if ($category) {
-            $with['subCategories.liveSites'] = fn($q) => $q->select('sites.id', 'name', 'mr_name', 'meta_data');
+            // Position and town for every list; the phone only for the Emergency
+            // screen, which calls straight from the list.
+            $with['subCategories.liveSites'] = fn($q) => $q
+                ->select(array_merge(
+                    ['sites.id', 'sites.name', 'sites.mr_name', 'sites.meta_data', 'sites.latitude', 'sites.longitude', 'sites.parent_id'],
+                    $category === 'emergency' ? ['sites.phone'] : [],
+                ))
+                ->with('site:id,name,mr_name');
         }
 
         $query = Category::with($with)
