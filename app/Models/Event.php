@@ -96,9 +96,16 @@ class Event extends Model
         return $query->where('status', 'approved');
     }
 
+    /**
+     * Events still to come or under way: an event stays in until its last day,
+     * so a three-day jatra is still listed on its second day.
+     */
     public function scopeUpcoming($query)
     {
-        return $query->where('start_date', '>=', now()->toDateString());
+        $today = now()->toDateString();
+
+        return $query->where(fn ($q) => $q->where('end_date', '>=', $today)
+            ->orWhere(fn ($q) => $q->whereNull('end_date')->where('start_date', '>=', $today)));
     }
 
     public function scopeFeatured($query)
