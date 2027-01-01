@@ -371,6 +371,8 @@ The newest form of a delivery-tracker update, for a running TK-34 stop alert: a 
 - The full-screen splash ad fits a narrow or split-screen window, and its close button is always on screen and closes it.
 - The home search box has no drop shadow (note item 10); the Kokan Budy mic button is flat.
 - Sign-in screen: "Sun, Sand & Serenity" is the animated coral script again (as before the 19 Dec redesign), and the table's "Guest" / "Signed in" are no longer in capitals.
+- The side menu leaves out My trips, Share a place, Stays & Experiences and Kokan Budy: Home's Get around tiles and Kokan Budy card already open them.
+- Home's Upcoming Events banner is now a row of date cards for the next five approved events (day and month, a multi-day span, the place), with See all; the row hides itself when there are none, as on api-test today. Trending and the Share card are unchanged. Open point: the backend's `upcoming` filter is `start_date >= today`, so an event already under way drops off the row.
 
 ### TK-49 · Weekly or monthly email to users — `To do` (plan first)
 - **Note item 20.** New places, events and greetings by email. Needs a plan: who gets it and how they opt out, what goes in it, how it is sent and scheduled.
